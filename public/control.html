@@ -407,19 +407,11 @@ function openGig(id, mode = "main") {
     const d = die(id);
     if (!d || d.zone !== "gig") return closeSheet();
     const other = 3 - d.controller;
-    if (ROLE !== "host") {
-      if (!ME) return closeSheet();
-      if (d.controller !== ME) {
-        // a rival's Gig: the only thing a player can do with it is steal it
-        return sheet(`<h3>d${d.sides} (${d.value}) in ${GIG.esc(name(d.controller))}'s Gig area</h3>
-          <p>Steal it when a card or attack lets you – it moves to your Gig area with its value.</p>
-          <div class="stack"><button class="primary" data-steal>Steal this Gig &rarr;</button><button data-close>Cancel</button></div>`, el => {
-            el.querySelector("[data-steal]").onclick = () => doAndClose({ type: "steal", die: id });
-            el.querySelector("[data-close]").onclick = closeSheet;
-          });
-      }
-    }
-    const ownSide = ROLE !== "host";   // player on their own Gig: no "Stolen by" (the rival steals from their panel)
+    if (!isHost() && !ME) return closeSheet();
+    // Players: on a rival Gig set/adjust (card effects) and steal it; on their own Gig set/adjust, swap and
+    // send it back to the fixer. The host gets everything, with "Stolen by" from the owner's side.
+    const rival = !isHost() && d.controller !== ME;
+    const ownSide = !isHost() && !rival;
     if (mode === "swap") {
       const targets = GIG.gigs(S, other);
       return sheet(`<h3>Swap d${d.sides} (${d.value}) with…</h3><p>Pick one of ${GIG.esc(name(other))}'s Gigs.</p>
@@ -440,15 +432,16 @@ function openGig(id, mode = "main") {
       <div class="grid">${Array.from({ length: d.sides }, (_, i) =>
         `<button data-v="${i + 1}" class="${i + 1 === d.value ? "cur" : ""}">${i + 1}</button>`).join("")}</div>
       <div class="stack">
+        ${rival ? `<button class="primary" data-steal>Steal this Gig &rarr;</button><button data-close>Done</button>` : `
         ${ownSide ? "" : `<button class="primary" data-steal>Stolen by ${GIG.esc(name(other))} &rarr;</button>`}
         <button data-swap>&#8644; Swap with a ${GIG.esc(name(other))} Gig…</button>
-        <div class="two"><button class="danger" data-fixer>&#8617; Back to fixer</button><button data-close>Done</button></div>
+        <div class="two"><button class="danger" data-fixer>&#8617; Back to fixer</button><button data-close>Done</button></div>`}
       </div>`, el => {
         el.querySelectorAll("[data-d]").forEach(b => b.onclick = () => act({ type: "adjust", die: id, delta: +b.dataset.d }));
         el.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { if (+b.dataset.v !== d.value) act({ type: "set", die: id, value: +b.dataset.v }); });
         const s = el.querySelector("[data-steal]"); if (s) s.onclick = () => doAndClose({ type: "steal", die: id });
-        el.querySelector("[data-swap]").onclick = () => openGig(id, "swap");
-        el.querySelector("[data-fixer]").onclick = () => doAndClose({ type: "toFixer", die: id });
+        const w = el.querySelector("[data-swap]"); if (w) w.onclick = () => openGig(id, "swap");
+        const f = el.querySelector("[data-fixer]"); if (f) f.onclick = () => doAndClose({ type: "toFixer", die: id });
         el.querySelector("[data-close]").onclick = closeSheet;
       });
   });

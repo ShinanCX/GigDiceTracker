@@ -237,7 +237,8 @@ def role_player(role):
 
 def check_permission(state, a, role):
     """Host may do everything. A player link may only play its own side:
-    roll in / end turn on its own turn, change its own Gigs, steal from the rival (the attacker takes them)."""
+    roll in / end turn on its own turn, set or adjust any Gig (card effects), send its own Gigs back to the
+    fixer, steal from the rival (the attacker takes them)."""
     if role == "host":
         return
     p = role_player(role)
@@ -252,10 +253,14 @@ def check_permission(state, a, role):
     elif kind == "endTurn":
         if state.get("active") != p:
             raise GameError("It's not your turn.")
-    elif kind in ("adjust", "set", "toFixer"):
+    elif kind in ("adjust", "set"):
+        # card effects can raise or lower any Gig, the rival's included
+        if _die(state, a.get("die"))["zone"] != "gig":
+            raise GameError("Only Gigs in a Gig area can be changed.")
+    elif kind == "toFixer":
         d = _die(state, a.get("die"))
         if d["zone"] != "gig" or d["controller"] != p:
-            raise GameError("You can only change Gigs in your own Gig area.")
+            raise GameError("You can only send Gigs from your own Gig area back to the fixer.")
     elif kind == "steal":
         ids = a.get("dice") or ([a["die"]] if a.get("die") else [])
         if any(_die(state, i)["controller"] == p for i in ids):

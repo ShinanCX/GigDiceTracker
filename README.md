@@ -37,7 +37,8 @@ docker run -d --name gigdice -p 8080:8080 -e CONTROL_KEY=secret -v gigdice-data:
 With `CONTROL_KEY` set, the host (the control key) opens the control panel's **⋯ menu → Share player links**.
 That section has one link for each player. A player who opens their link can only play their own side:
 - roll in their own fixer dice and end their own turn
-- change their own Gigs, steal the rival's Gigs, swap, and do the roll-off
+- set or adjust any Gig, the rival's included (card effects)
+- steal the rival's Gigs, swap, send their own Gigs back to the fixer, and do the roll-off
 - choose who goes first, when it's their choice
 - set their own name
 - pause the clock and stop the sideboard timer
