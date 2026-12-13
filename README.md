@@ -32,6 +32,27 @@ docker run -d --name gigdice -p 8080:8080 -e CONTROL_KEY=secret -v gigdice-data:
   - `&align=right` mirrors a single panel.
   - `&fixer=0` hides the fixer row. `&scale=1.3` changes the size. `&opacity=0.8` sets how see-through the panel backgrounds are, from 0 to 1 (default 0.94). `&bg=1` adds a dark backdrop for previewing.
 
+## Player links (remote play)
+
+With `CONTROL_KEY` set, the host (the control key) opens the control panel's **⋯ menu → Share player links**.
+That section has one link for each player. A player who opens their link can only play their own side:
+- roll in their own fixer dice and end their own turn
+- change their own Gigs, steal the rival's Gigs, swap, and do the roll-off
+- choose who goes first, when it's their choice
+- set their own name
+- pause the clock and stop the sideboard timer
+- undo their own last action, as long as nothing happened after it
+
+These stay with the host:
+- choosing the format
+- Next game and New match
+- clearing a result
+- forcing overtime
+- undoing anything
+
+Every pause is logged with who pressed it. The player links change with every **New match**, so old links stop working.
+The browser remembers one key per site: if you're the host and want to try a player link, open it in a private window.
+
 ## Match timer
 
 - **Best of 1: 30 minutes. Best of 3: 50 minutes for the whole match.** The clock starts when game 1 begins and keeps running between games.

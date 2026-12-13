@@ -226,6 +226,50 @@ def _check_win(state, turn_start=False):
         _end_game(state)
 
 
+# ---------------------------------------------------------------- permissions (remote play)
+
+HOST_ONLY = {"setFormat", "nextGame", "newMatch", "clearWinner", "toggleOvertime"}
+
+
+def role_player(role):
+    return {"p1": 1, "p2": 2}.get(role)
+
+
+def check_permission(state, a, role):
+    """Host may do everything. A player link may only play its own side:
+    roll in / end turn on its own turn, change its own Gigs, steal from the rival (the attacker takes them)."""
+    if role == "host":
+        return
+    p = role_player(role)
+    if not p:
+        raise GameError("No access - open the control panel with your link.")
+    kind = a.get("type")
+    if kind in HOST_ONLY:
+        raise GameError("Only the host can do that.")
+    if kind == "rollIn":
+        if _die(state, a.get("die"))["owner"] != p:
+            raise GameError("You can only roll in your own dice.")
+    elif kind == "endTurn":
+        if state.get("active") != p:
+            raise GameError("It's not your turn.")
+    elif kind in ("adjust", "set", "toFixer"):
+        d = _die(state, a.get("die"))
+        if d["zone"] != "gig" or d["controller"] != p:
+            raise GameError("You can only change Gigs in your own Gig area.")
+    elif kind == "steal":
+        ids = a.get("dice") or ([a["die"]] if a.get("die") else [])
+        if any(_die(state, i)["controller"] == p for i in ids):
+            raise GameError("Steals are made by the attacker - tap your rival's Gig to steal it.")
+    elif kind == "chooseFirst":
+        who = chooser(state)
+        if who and who != p:
+            raise GameError("%s chooses who goes first." % _name(state, who))
+    elif kind == "setName":
+        if _player(a.get("player")) != p:
+            raise GameError("You can only change your own name.")
+    # swap and rollOff: either player
+
+
 # ---------------------------------------------------------------- actions
 
 def apply(state, a):

@@ -5,7 +5,9 @@
   GET  /control     control panel (phone / second monitor)
   GET  /events      Server-Sent Events stream of the game state
   GET  /state       current state as JSON
-  POST /action      {"type": ..., ...}  -> apply an action
+  POST /action      {"type": ..., ...}  -> apply an action (header X-Control-Key decides the role)
+  GET  /api/whoami  role of the given key: host / p1 / p2 / null
+  GET  /api/links   player keys of the current match (host only)
 
 Environment variables:
   PORT          (default 8080)
@@ -15,6 +17,7 @@ Environment variables:
   STATE_FILE    where the game is saved (default ./data/state.json)
 """
 import copy
+import hashlib
 import hmac
 import json
 import mimetypes
@@ -55,7 +58,7 @@ class Store:
 
     def __init__(self):
         self.cond = threading.Condition()
-        self.history = []   # (state, timer) snapshots
+        self.history = []   # (state, timer, actor role) snapshots
         self.version = 0
         self.state, self.timer = self._load()
         # sideboard timer (information only): {"key": which sideboarding phase, "endsAt": epoch, "active": bool}
@@ -145,7 +148,11 @@ class Store:
                     self._sync_timer()
                     self._changed()
 
-    def _toggle_pause(self):
+    def _who(self, role):
+        p = game.role_player(role)
+        return game._name(self.state, p) if p else "host"
+
+    def _toggle_pause(self, role="host"):
         t = self.timer
         if not t["started"]:
             raise game.GameError("The match timer starts when game 1 begins.")
@@ -153,10 +160,10 @@ class Store:
             raise game.GameError("The match timer has already ended.")
         if t["running"]:
             self._stop()
-            game._log(self.state, "Timer paused.")
+            game._log(self.state, "Timer paused (%s)." % self._who(role))
         else:
             t.update(running=True, runningSince=time.time())
-            game._log(self.state, "Timer resumed.")
+            game._log(self.state, "Timer resumed (%s)." % self._who(role))
 
     # ---- api
     def snapshot(self):
@@ -170,6 +177,7 @@ class Store:
         sb = self.sideboard
         sideboard = {"remaining": max(0.0, sb["endsAt"] - time.time())} if sb["active"] else None
         return {"version": self.version, "canUndo": bool(self.history), "state": self.state,
+                "lastActor": self.history[-1][2] if self.history else None,   # who made the undoable action
                 "timer": timer, "sideboard": sideboard}
 
     def _changed(self):
@@ -177,25 +185,29 @@ class Store:
         self._save()
         self.cond.notify_all()
 
-    def apply(self, action):
+    def apply(self, action, role="host"):
+        """role: "host" (full control), "p1" or "p2" (player links: own side only)."""
         with self.cond:
             kind = action.get("type")
-            if kind == "toggleTimer":
-                self._toggle_pause()
-            elif kind == "stopSideboard":
+            if kind == "toggleTimer":          # host and both players
+                self._toggle_pause(role)
+            elif kind == "stopSideboard":      # host and both players
                 if not self.sideboard["active"]:
                     raise game.GameError("No sideboard timer is running.")
                 self.sideboard.update(active=False, stopped=True)
             elif kind == "undo":
                 if not self.history:
                     raise game.GameError("Nothing to undo.")
-                state, timer = self.history.pop()
+                if role != "host" and self.history[-1][2] != role:
+                    raise game.GameError("You can only undo your own last action - ask the host for anything else.")
+                state, timer, _actor = self.history.pop()
                 if state["match"]["id"] != self.state["match"]["id"]:
                     self.timer = timer   # undoing a "new match": bring that match's clock back too
                 self.state = state
                 self.state["event"] = {"n": self.state["event"]["n"] + 1000, "type": "undo", "dice": []}
             else:
-                before = (copy.deepcopy(self.state), copy.deepcopy(self.timer))
+                game.check_permission(self.state, action, role)
+                before = (copy.deepcopy(self.state), copy.deepcopy(self.timer), role)
                 try:
                     game.apply(self.state, action)
                 except Exception:
@@ -214,6 +226,26 @@ class Store:
 
 
 STORE = Store()
+
+# Without a CONTROL_KEY (local use) everyone is host; player links still work, signed with a per-run secret.
+_SECRET = (CONTROL_KEY or os.urandom(16).hex()).encode()
+
+
+def player_key(match_id, p):
+    """Player p's key for one match. New match -> new keys, so old player links stop working.
+    Derived from the control key, so nothing secret is stored in the (public) game state."""
+    return hmac.new(_SECRET, ("%s:player%d" % (match_id, p)).encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def role_for(key):
+    """"host", "p1", "p2", or None (no access)."""
+    if CONTROL_KEY and key and hmac.compare_digest(key, CONTROL_KEY):
+        return "host"
+    match_id = STORE.state["match"]["id"]
+    for p in (1, 2):
+        if key and hmac.compare_digest(key, player_key(match_id, p)):
+            return "p%d" % p
+    return None if CONTROL_KEY else "host"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -244,6 +276,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, STORE.snapshot())
         if path == "/health":
             return self._send(200, "ok", "text/plain")
+        if path == "/api/whoami":   # which role does this key have?
+            role = role_for(self.headers.get("X-Control-Key", ""))
+            return self._json(200, {"role": role, "matchId": STORE.state["match"]["id"]})
+        if path == "/api/links":    # player keys of the current match (host only)
+            if role_for(self.headers.get("X-Control-Key", "")) != "host":
+                return self._json(403, {"error": "Only the host can see the player links."})
+            mid = STORE.state["match"]["id"]
+            return self._json(200, {"1": player_key(mid, 1), "2": player_key(mid, 2)})
         name = PAGES.get(path) or (path[len("/static/"):] if path.startswith("/static/") else None)
         if name:
             return self._file(name)
@@ -282,8 +322,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlparse(self.path).path != "/action":
             return self._send(404, "Not found", "text/plain")
-        if CONTROL_KEY and not hmac.compare_digest(self.headers.get("X-Control-Key", ""), CONTROL_KEY):
-            return self._json(403, {"error": "Wrong or missing control key."})
+        role = role_for(self.headers.get("X-Control-Key", ""))
+        if not role:
+            return self._json(403, {"error": "Wrong or expired key - ask the host for a current link."})
         try:
             length = int(self.headers.get("Content-Length") or 0)
             action = json.loads(self.rfile.read(min(length, 65536)) or b"{}")
@@ -292,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json(400, {"error": "Invalid JSON."})
         try:
-            self._json(200, STORE.apply(action))
+            self._json(200, STORE.apply(action, role))
         except game.GameError as e:
             self._json(409, {"error": str(e)})
 

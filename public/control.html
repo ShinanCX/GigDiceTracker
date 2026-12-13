@@ -116,6 +116,17 @@
   .clock.sb { border-left: 3px solid var(--yellow); }
   .clock.sb .ct { font-size: 1.3rem; }
 
+  .role { margin: .7rem .8rem 0; padding: .4rem .8rem; border-radius: 8px; font-size: .85rem; text-align: center;
+          background: var(--card); border: 1px solid var(--line); color: var(--muted); }
+  .role b { color: var(--text, #fff); }
+  .role.p1 { border-left: 3px solid var(--p1); } .role.p1 b { color: var(--p1); }
+  .role.p2 { border-left: 3px solid var(--p2); } .role.p2 b { color: var(--p2); }
+  .role.none { border-color: #ff2a6d; color: #ff5a5a; font-weight: 600; }
+  .role[hidden] { display: none; }
+  .links input { font-size: .8rem; }
+  .links .lk { display: grid; grid-template-columns: 1fr auto; gap: .4rem; align-items: end; }
+  .pick .wait { margin-top: .4rem; }
+
   .toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); z-index: 20; background: #ff2a6d;
            color: #fff; padding: .6rem 1rem; border-radius: 8px; font-weight: 600; max-width: 90vw; display: none; }
   .toast.show { display: block; }
@@ -129,6 +140,7 @@
   <button id="endBtn" class="primary">End turn</button>
   <button id="moreBtn" aria-label="Menu">&#8943;</button>
 </header>
+<div class="role" id="role" hidden></div>
 <div class="clock" id="clock" hidden>
   <span class="ct" id="clockTime">--:--</span>
   <span class="ci" id="clockInfo"></span>
@@ -153,18 +165,34 @@ const P = GIG.params;
 if (P.get("key")) { localStorage.setItem("gigKey", P.get("key")); history.replaceState(null, "", location.pathname); }
 let S = null;          // latest state
 let canUndo = false;
+let lastActor = null;  // role that made the last undoable action
 let sheetFor = null;   // re-render open sheet on updates: function or null
+
+// ---------------------------------------------------------------- role: host (full control) / player 1 / player 2
+let ROLE, ME = null, roleMatch = null;   // ROLE undefined = not checked yet, null = no access
+const isHost = () => ROLE === "host";
+const mayPlay = p => isHost() || ME === p;   // may act for player p's side
+const keyHeader = () => ({ "X-Control-Key": localStorage.getItem("gigKey") || "" });
+async function whoami() {
+  try {
+    const j = await (await fetch("/api/whoami", { headers: keyHeader() })).json();
+    ROLE = j.role; roleMatch = j.matchId;
+    ME = ROLE === "p1" ? 1 : ROLE === "p2" ? 2 : null;
+  } catch (e) { /* offline: keep the old role */ }
+  if (S) render();
+}
+whoami();
 
 // ---------------------------------------------------------------- server
 async function act(action) {
   try {
     const r = await fetch("/action", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Control-Key": localStorage.getItem("gigKey") || "" },
+      headers: { "Content-Type": "application/json", ...keyHeader() },
       body: JSON.stringify(action),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast(r.status === 403 ? "Control key needed – open /control?key=YOUR_KEY once." : j.error || "Error"); return false; }
+    if (!r.ok) { toast(j.error || "Error"); if (r.status === 403) whoami(); return false; }
     return true;
   } catch (e) { toast("No connection to the server."); return false; }
 }
@@ -177,8 +205,10 @@ const name = p => S.players[p].name;
 // ---------------------------------------------------------------- setup
 // Game 1: choose format -> d20 roll-off -> winner chooses. Later games: loser of the last game chooses.
 const fmtLabel = st => st.match.format ? `Best of ${st.match.format}` : "";
+const waiting = txt => `<p class="muted wait">&#8987; ${txt}</p>`;
 function chooseButtons(st, who) {
   const o = 3 - who;
+  if (!mayPlay(who)) return waiting(`Waiting for ${GIG.esc(name(who))} to choose who goes first…`);
   return `<p class="muted">${GIG.esc(name(who))}, who goes first?</p>
     <div class="two">
       <button class="p${who}b" data-first="${who}">${GIG.esc(name(who))} (me)</button>
@@ -188,10 +218,12 @@ function chooseButtons(st, who) {
 function setupBox(st) {
   const m = st.match;
   if (!m.format) {
+    if (!isHost()) return `<div class="pick"><b>New match</b>${waiting("Waiting for the host to choose best of 1 or best of 3…")}
+      <small>You can set your name via &#8943; meanwhile.</small></div>`;
     return `<div class="pick"><b>New match</b>
       <p class="muted">What are you playing?</p>
       <div class="two"><button class="fmt" data-format="1">Best of 1</button><button class="fmt" data-format="3">Best of 3</button></div>
-      <small>Set player names first via &#8943; if you like.</small></div>`;
+      <small>Set player names first via &#8943; if you like. Player links for remote play are in &#8943; too.</small></div>`;
   }
   if (m.game > 1) {
     const who = GIG.chooser(st);
@@ -201,7 +233,7 @@ function setupBox(st) {
   const ro = st.rollOff;
   const d20 = p => `<div class="ro-die own${p} ${ro && ro.winner === p ? "won" : ""}">
       ${GIG.dieSVG(20, ro ? ro[p] : "?")}<span>${GIG.esc(name(p))}</span></div>`;
-  const tag = `<span class="fmt-tag">${fmtLabel(st)} · Game 1${!ro ? ` · <a href="#" data-format="${m.format === 3 ? 1 : 3}">switch to Bo${m.format === 3 ? 1 : 3}</a>` : ""}</span>`;
+  const tag = `<span class="fmt-tag">${fmtLabel(st)} · Game 1${!ro && isHost() ? ` · <a href="#" data-format="${m.format === 3 ? 1 : 3}">switch to Bo${m.format === 3 ? 1 : 3}</a>` : ""}</span>`;
   let body;
   if (!ro) {
     body = `<b>Roll-off</b>
@@ -229,9 +261,10 @@ function resultBox(st) {
     const byTime = st.match.final ? ` <small>(time – decided on standing)</small>` : "";
     return `<div class="banner win">${game ? game + "<br>" : ""}
       ${mw ? `&#9733; ${GIG.esc(name(mw))} wins the match ${sc} &#9733;` : `The match is a draw ${sc}`}${byTime}
-      <button class="wide" data-newmatch>New match</button></div>`;
+      ${isHost() ? `<button class="wide" data-newmatch>New match</button>` : ""}</div>`;
   }
-  return `<div class="banner win">${game} · ${sc}<button class="wide" data-nextgame>Next game &rarr;</button></div>`;
+  return `<div class="banner win">${game} · ${sc}
+    ${isHost() ? `<button class="wide" data-nextgame>Next game &rarr;</button>` : `<br><small>Waiting for the host to start the next game…</small>`}</div>`;
 }
 
 // ---------------------------------------------------------------- main render
@@ -251,8 +284,17 @@ function render() {
     over ? "Continue with the next game" :
     mustRoll ? "Roll in a Gig from the fixer to end the turn" :
     st.rolledThisTurn ? "Gig rolled in – end the turn when done" : "Fixer area empty – nothing to roll";
-  $("undoBtn").disabled = !canUndo;
-  $("endBtn").disabled = !playing || mustRoll;
+  // player links expire with every new match: ask the server again when the match changes
+  if (ROLE !== undefined && roleMatch !== st.match.id) { roleMatch = st.match.id; whoami(); }
+  const rb = $("role");
+  rb.hidden = ROLE === undefined || isHost();   // the host's panel looks as before
+  rb.className = "role " + (ME ? "p" + ME : "none");
+  rb.innerHTML = ME ? `You are <b>${GIG.esc(name(ME))}</b> (Player ${ME}) – you play your own side`
+    : `No access – your player link is missing or expired (it changes with every new match). Ask the host for a current link.`;
+
+  $("undoBtn").disabled = !canUndo || (!isHost() && (!ROLE || lastActor !== ROLE));
+  $("undoBtn").title = isHost() ? "Undo last action" : "Undo your own last action";
+  $("endBtn").disabled = !playing || mustRoll || !mayPlay(st.active);
 
   const ep = GIG.endProcLabel(st);
   $("banners").innerHTML =
@@ -266,8 +308,8 @@ function render() {
     const fresh = new Set(newEvent && st.event.type === "roll" ? st.event.dice : []);
     const d20locked = fx.length > 1;
     // Only the active player can roll in, and only once per turn.
-    const canRoll = playing && st.active === p && !st.rolledThisTurn;
-    const fxLabel = d => !playing ? "" : !canRoll ? (st.active === p && st.rolledThisTurn ? "done" : "wait")
+    const canRoll = playing && st.active === p && !st.rolledThisTurn && mayPlay(p);
+    const fxLabel = d => !playing ? "" : !canRoll ? (st.active === p && st.rolledThisTurn ? "done" : !mayPlay(p) && st.active === p ? "rival" : "wait")
                        : d.sides === 20 && d20locked ? "last" : "roll";
     return `<section class="card p${p} ${st.active === p && playing ? "active" : ""}">
       <h2>${GIG.esc(name(p))} ${st.active === p && playing ? `<span class="tag">TURN</span>` : ""}</h2>
@@ -365,6 +407,19 @@ function openGig(id, mode = "main") {
     const d = die(id);
     if (!d || d.zone !== "gig") return closeSheet();
     const other = 3 - d.controller;
+    if (ROLE !== "host") {
+      if (!ME) return closeSheet();
+      if (d.controller !== ME) {
+        // a rival's Gig: the only thing a player can do with it is steal it
+        return sheet(`<h3>d${d.sides} (${d.value}) in ${GIG.esc(name(d.controller))}'s Gig area</h3>
+          <p>Steal it when a card or attack lets you – it moves to your Gig area with its value.</p>
+          <div class="stack"><button class="primary" data-steal>Steal this Gig &rarr;</button><button data-close>Cancel</button></div>`, el => {
+            el.querySelector("[data-steal]").onclick = () => doAndClose({ type: "steal", die: id });
+            el.querySelector("[data-close]").onclick = closeSheet;
+          });
+      }
+    }
+    const ownSide = ROLE !== "host";   // player on their own Gig: no "Stolen by" (the rival steals from their panel)
     if (mode === "swap") {
       const targets = GIG.gigs(S, other);
       return sheet(`<h3>Swap d${d.sides} (${d.value}) with…</h3><p>Pick one of ${GIG.esc(name(other))}'s Gigs.</p>
@@ -385,13 +440,13 @@ function openGig(id, mode = "main") {
       <div class="grid">${Array.from({ length: d.sides }, (_, i) =>
         `<button data-v="${i + 1}" class="${i + 1 === d.value ? "cur" : ""}">${i + 1}</button>`).join("")}</div>
       <div class="stack">
-        <button class="primary" data-steal>Stolen by ${GIG.esc(name(other))} &rarr;</button>
+        ${ownSide ? "" : `<button class="primary" data-steal>Stolen by ${GIG.esc(name(other))} &rarr;</button>`}
         <button data-swap>&#8644; Swap with a ${GIG.esc(name(other))} Gig…</button>
         <div class="two"><button class="danger" data-fixer>&#8617; Back to fixer</button><button data-close>Done</button></div>
       </div>`, el => {
         el.querySelectorAll("[data-d]").forEach(b => b.onclick = () => act({ type: "adjust", die: id, delta: +b.dataset.d }));
         el.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { if (+b.dataset.v !== d.value) act({ type: "set", die: id, value: +b.dataset.v }); });
-        el.querySelector("[data-steal]").onclick = () => doAndClose({ type: "steal", die: id });
+        const s = el.querySelector("[data-steal]"); if (s) s.onclick = () => doAndClose({ type: "steal", die: id });
         el.querySelector("[data-swap]").onclick = () => openGig(id, "swap");
         el.querySelector("[data-fixer]").onclick = () => doAndClose({ type: "toFixer", die: id });
         el.querySelector("[data-close]").onclick = closeSheet;
@@ -399,43 +454,71 @@ function openGig(id, mode = "main") {
   });
 }
 
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {   // http or older browsers: fall back to selecting the field
+    const inp = btn.parentElement.querySelector("input"); inp.select(); document.execCommand("copy");
+  }
+  btn.textContent = "Copied ✓"; setTimeout(() => (btn.textContent = "Copy"), 1500);
+}
+
 function openMenu() {
-  let confirmNew = false;
-  openSheet(function draw() {
-    sheet(`<h3>Game</h3>
-      <div class="two">
-        <div><label>Player 1 name</label><input id="n1" maxlength="24" value="${GIG.esc(name(1))}"></div>
-        <div><label>Player 2 name</label><input id="n2" maxlength="24" value="${GIG.esc(name(2))}"></div>
-      </div><p></p>
+  let confirmNew = false, links = null;
+  if (isHost()) fetch("/api/links", { headers: keyHeader() }).then(r => r.ok ? r.json() : null)
+    .then(j => {   // fill in the link fields only (a full redraw would wipe names being typed)
+      links = j;
+      if (!j || !$("linkBox")) return;
+      $("linkBox").querySelectorAll("[data-copy]").forEach(b => {
+        b.disabled = false;
+        b.parentElement.querySelector("input").value = `${location.origin}/control?key=${j[b.dataset.copy]}`;
+      });
+    }).catch(() => {});
+  const nameField = p => `<div><label>Player ${p} name</label><input id="n${p}" maxlength="24" value="${GIG.esc(name(p))}"></div>`;
+  const linkRow = p => {
+    const url = links ? `${location.origin}/control?key=${links[p]}` : "loading…";
+    return `<div class="lk"><div><label>${GIG.esc(name(p))} (Player ${p})</label><input readonly value="${GIG.esc(url)}"></div>
+      <button data-copy="${p}" ${links ? "" : "disabled"}>Copy</button></div>`;
+  };
+  function draw() {
+    const host = isHost();
+    sheet(`<h3>${host ? "Game" : "Your name"}</h3>
+      ${host ? `<div class="two">${nameField(1)}${nameField(2)}</div>` : ME ? nameField(ME) : `<p>No access – ask the host for a current link.</p>`}<p></p>
       <div class="stack">
-        <button data-names>Save names</button>
-        <button data-ot>${S.overtime ? "Turn overtime OFF" : "Start overtime now"}</button>
-        ${S.winner || S.draw ? `<button data-clear>Clear result (continue game)</button>` : ""}
-        ${confirmNew
-          ? `<p class="muted">Abandon this match and start a new one? (Undo can bring it back.)</p>
+        ${host || ME ? `<button data-names>Save ${host ? "names" : "name"}</button>` : ""}
+        ${host ? `<button data-ot>${S.overtime ? "Turn overtime OFF" : "Start overtime now"}</button>` : ""}
+        ${host && (S.winner || S.draw) ? `<button data-clear>Clear result (continue game)</button>` : ""}
+        ${!host ? "" : confirmNew
+          ? `<p class="muted">Abandon this match and start a new one? (Undo can bring it back.) Player links change with it.</p>
              <div class="two"><button class="danger" data-new>Yes, new match</button><button data-nonew>Keep playing</button></div>`
           : `<button class="danger" data-asknew>New match…</button>`}
-        <p class="muted">OBS overlay URL: <code>${location.origin}/overlay</code></p>
+        ${host ? `<div class="links" id="linkBox"><h3>Share player links</h3>
+          <p>For remote play: each player opens their link and can only play their own side. Send each link only to that player – the links change with every new match.</p>
+          <div class="stack">${linkRow(1)}${linkRow(2)}</div></div>
+          <p class="muted">OBS overlay URL: <code>${location.origin}/overlay</code></p>` : ""}
         <button data-close>Close</button>
       </div>`, el => {
-        el.querySelector("[data-names]").onclick = async () => {
-          await act({ type: "setName", player: 1, name: el.querySelector("#n1").value });
-          if (await act({ type: "setName", player: 2, name: el.querySelector("#n2").value })) closeSheet();
+        const nb = el.querySelector("[data-names]");
+        if (nb) nb.onclick = async () => {
+          let ok = true;
+          for (const p of host ? [1, 2] : [ME]) ok = await act({ type: "setName", player: p, name: el.querySelector("#n" + p).value }) && ok;
+          if (ok) closeSheet();
         };
-        el.querySelector("[data-ot]").onclick = () => doAndClose({ type: "toggleOvertime" });
+        el.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copyText(`${location.origin}/control?key=${links[b.dataset.copy]}`, b));
+        const ot = el.querySelector("[data-ot]"); if (ot) ot.onclick = () => doAndClose({ type: "toggleOvertime" });
         const c = el.querySelector("[data-clear]"); if (c) c.onclick = () => doAndClose({ type: "clearWinner" });
         const a = el.querySelector("[data-asknew]"); if (a) a.onclick = () => { confirmNew = true; draw(); };
         const n = el.querySelector("[data-new]"); if (n) n.onclick = () => doAndClose({ type: "newMatch" });
         const k = el.querySelector("[data-nonew]"); if (k) k.onclick = () => { confirmNew = false; draw(); };
         el.querySelector("[data-close]").onclick = closeSheet;
       });
-  });
+  }
+  openSheet(draw);
   sheetFor = null; // don't redraw the menu on every update (would wipe typed names)
 }
 
 let lastEventN = null, newEvent = false;
 GIG.connect(p => {
-  S = p.state; canUndo = p.canUndo; GIG.setTimer(p.timer, p.sideboard);
+  S = p.state; canUndo = p.canUndo; lastActor = p.lastActor; GIG.setTimer(p.timer, p.sideboard);
   newEvent = lastEventN !== null && S.event.n !== lastEventN;  // animate only real changes, not the first load
   lastEventN = S.event.n;
   render();
