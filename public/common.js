@@ -61,6 +61,52 @@ const GIG = (() => {
     Object.values(byVal).forEach(ids => ids.slice(0, ids.length - (ids.length % 2)).forEach(i => out.add(i)));
     return out;
   }
+  // ---- match (mirrors game.py: score, match_winner, chooser)
+  function score(state, p) {
+    return state.match.results.filter(w => w === p).length + (state.winner === p ? 1 : 0);
+  }
+  function winsNeeded(state) { return state.match.format === 3 ? 2 : 1; }
+  function gameOver(state) { return !!(state.winner || state.draw); }
+  function matchOver(state) {
+    if (!state.match.format) return false;
+    return !!state.match.final || [1, 2].some(p => score(state, p) >= winsNeeded(state));
+  }
+  /** match winner by standing; null while running or on a match draw */
+  function matchWinner(state) {
+    if (!matchOver(state)) return null;
+    const s1 = score(state, 1), s2 = score(state, 2);
+    return s1 > s2 ? 1 : s2 > s1 ? 2 : null;
+  }
+
+  // ---- match clock: the server sends the remaining seconds; we count down locally between updates
+  let clk = null, clkAt = 0, sb = null;
+  function setTimer(t, sideboard) { clk = t; clkAt = performance.now(); sb = sideboard || null; }
+  /** sideboard countdown in seconds (0 = time is up), or null when no sideboarding is running */
+  function sideboardLeft() {
+    return sb ? Math.max(0, sb.remaining - (performance.now() - clkAt) / 1000) : null;
+  }
+  function timerInfo() {
+    if (!clk || !clk.duration) return null;
+    const rem = clk.running ? Math.max(0, clk.remaining - (performance.now() - clkAt) / 1000) : clk.remaining;
+    return { ...clk, remaining: rem };
+  }
+  function clock(sec) {
+    const s = Math.ceil(sec), m = Math.floor(s / 60);
+    return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  }
+  /** Text for the match-end procedure, e.g. "Extra turn 2/3", or null */
+  function endProcLabel(state) {
+    const tu = state.timeUp;
+    if (!tu || !tu.turn || gameOver(state)) return null;
+    const k = state.turn - tu.turn;
+    return k <= 0 ? `Finish turn ${tu.turn}` : `Extra turn ${k}/3`;
+  }
+  function chooser(state) {
+    const r = state.match.results;
+    if (state.match.game > 1 && r.length) return 3 - r[r.length - 1];
+    return state.rollOff ? state.rollOff.winner : null;
+  }
+
   function esc(s) {
     return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
@@ -82,5 +128,6 @@ const GIG = (() => {
 
   const params = new URLSearchParams(location.search);
 
-  return { WIN, dieSVG, gigs, fixer, cred, pairedIds, esc, connect, params };
+  return { WIN, dieSVG, gigs, fixer, cred, pairedIds, score, winsNeeded, gameOver, matchOver, matchWinner, chooser,
+           setTimer, timerInfo, sideboardLeft, clock, endProcLabel, esc, connect, params };
 })();

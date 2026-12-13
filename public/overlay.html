@@ -10,6 +10,7 @@
     &fixer=0                hide the fixer-area row
     &scale=1.25             size multiplier
     &opacity=0.8            panel background opacity, 0 to 1 (default 0.94)
+    ?show=timer             only the match clock and turn/match badges (place it anywhere)
     &bg=1                   dark backdrop instead of transparent (for previewing in a browser)
 -->
 <link rel="stylesheet" href="/static/dice.css">
@@ -34,6 +35,20 @@
   .center { display: flex; flex-direction: column; align-items: center; gap: 0.35em; padding-top: 0.3em; }
   .badge { font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.25em 0.9em;
            background: var(--panel); border: 1px solid #ffffff22; clip-path: polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%); }
+  .badge.sub { font-size: .75em; color: #9aa0b4; }
+  .badge.sbb { color: var(--yellow); border-color: var(--yellow); font-size: .85em; }
+  .badge.sbb b { font-variant-numeric: tabular-nums; margin-left: .3em; }
+  .badge.sbb.out { background: #d0101a; color: #fff; border-color: #ff1e1e; animation: blink 1s steps(2) infinite; }
+  .clk { position: relative; font-size: 2.2em; font-weight: 800; line-height: 1; letter-spacing: .04em;
+         font-variant-numeric: tabular-nums; padding: .12em .5em; background: var(--panel);
+         border-bottom: 2px solid #ffffff33; clip-path: polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%); }
+  .clk.low { color: var(--yellow); border-color: var(--yellow); }
+  .clk.out { color: #fff; background: #d0101a; border-color: #ff1e1e; animation: blink 1s steps(2) infinite; }
+  .clk.paused { color: #9aa0b4; border-color: var(--yellow); }
+  .clk small { display: block; text-align: center; font-size: .32em; letter-spacing: .3em; color: var(--yellow); margin-top: .2em; }
+  .pips { display: inline-flex; gap: .25em; }
+  .pips i { width: .6em; height: .6em; border: 2px solid var(--c); transform: rotate(45deg); }
+  .pips i.on { background: var(--yellow); border-color: var(--yellow); box-shadow: 0 0 6px var(--yellow); }
   .badge.ot { background: var(--yellow); color: #000; animation: blink 1.2s steps(2) infinite; }
 
   /* Fixed width (room for 7 Gigs), so the panels never resize and the centre badge stays put. */
@@ -95,23 +110,80 @@
   .first.c1 { --c: var(--p1); } .first.c2 { --c: var(--p2); }
   .first small { display: block; font-size: .8em; letter-spacing: .4em; color: var(--yellow); text-transform: uppercase; }
   .first .who { display: block; font-size: 2.4em; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--c); }
-  .first.spin small { visibility: hidden; }
+  .first .by { display: block; font-size: .75em; letter-spacing: .15em; color: #9aa0b4; text-transform: uppercase; }
   .first.land { animation: pop .45s cubic-bezier(.2,1.6,.5,1); box-shadow: 0 0 30px var(--c); }
+
+  /* roll-off (setup) */
+  .rolloff { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 3; display: none;
+             text-align: center; background: var(--panel); border: 1px solid #ffffff22; padding: .5em 2em .6em;
+             clip-path: polygon(18px 0,100% 0,calc(100% - 18px) 100%,0 100%); }
+  .rolloff.show { display: block; }
+  .rolloff > small { display: block; font-size: .75em; letter-spacing: .4em; color: var(--yellow); text-transform: uppercase; }
+  .ro-dice { display: flex; align-items: center; justify-content: center; gap: 1.4em; margin: .3em 0; }
+  .ro-dice em { font-style: normal; font-weight: 700; letter-spacing: .15em; color: #6b7086; }
+  .ro-p { display: flex; flex-direction: column; align-items: center; gap: .2em; transition: opacity .3s; }
+  .ro-p .die { width: 4.2em; height: 4.2em; }
+  .ro-p span { font-size: .85em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; max-width: 9em;
+               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ro-p.own1 span { color: var(--p1); } .ro-p.own2 span { color: var(--p2); }
+  .rolling .ro-p .die { animation: ro-shake .12s linear infinite; }
+  .done .ro-p:not(.won) { opacity: .45; }
+  .done .ro-p.won .die { animation: dice-pulse .6s ease-out; filter: drop-shadow(0 0 12px var(--yellow)); }
+  .ro-res { font-size: .9em; letter-spacing: .05em; min-height: 1.3em; }
+  .rolling .ro-res { visibility: hidden; }
+  .ro-res .c1 { color: var(--p1); } .ro-res .c2 { color: var(--p2); }
+  @keyframes ro-shake { 0%,100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg) translateY(-3%); } }
   .offline { position: fixed; bottom: 4px; right: 6px; font-size: 11px; color: #ff2a6d; display: none; }
   .offline.show { display: block; }
 
+  /* With both panels shown, the banners sit inside the centre column under the clock/badges,
+     so they never cover them. (Single-panel sources keep them floating in the middle.) */
+  .center .winner, .center .first, .center .rolloff { position: static; transform: none; margin-top: .2em; }
+  .center .winner { font-size: 1.7em; padding: .4em 1.6em; animation-name: pop-in; }
+  .center .first .who { font-size: 1.9em; }
+  .center .first.land { animation-name: pop-in; }
+
   @keyframes blink { 50% { opacity: .55; } }
   @keyframes pop { from { transform: translate(-50%,-50%) scale(.3); opacity: 0; } }
+  @keyframes pop-in { from { transform: scale(.3); opacity: 0; } }
 </style>
 </head>
 <body>
 <div id="app"></div>
-<div class="first" id="first"><small>Goes first</small><span class="who"></span></div>
+<div class="rolloff" id="rolloff"></div>
+<div class="first" id="first"><small>Goes first</small><span class="who"></span><span class="by"></span></div>
 <div class="offline" id="offline">reconnecting…</div>
 <script src="/static/common.js"></script>
 <script>
 const P = GIG.params;
 const only = P.get("player");
+const show = P.get("show");   // "timer": only the clock + turn badges
+
+// Match clock, counted down locally between server updates
+let lastSt = null;
+function tickClock() {
+  // sideboard timer badge (information only)
+  const sbEl = document.getElementById("sbb");
+  if (sbEl) {
+    const left = GIG.sideboardLeft();
+    sbEl.style.display = left === null ? "none" : "";
+    if (left !== null) {
+      sbEl.innerHTML = left <= 0 ? "Sideboard time up" : `Sideboarding <b>${GIG.clock(left)}</b>`;
+      sbEl.className = "badge sbb" + (left <= 0 ? " out" : "");
+    }
+  }
+  const el = document.getElementById("clk");
+  if (!el) return;
+  const t = GIG.timerInfo();
+  if (!t) { el.style.display = "none"; return; }
+  el.style.display = "";
+  const out = t.expired || t.remaining <= 0;
+  const over = lastSt && GIG.matchOver(lastSt);
+  const paused = !out && !t.running && !over;
+  el.innerHTML = (out ? "TIME" : GIG.clock(t.remaining)) + (paused ? "<small>PAUSED</small>" : "");
+  el.className = "clk" + (out ? " out" : paused ? " paused" : t.remaining <= 300 ? " low" : "");
+}
+setInterval(tickClock, 250);
 const alignRight = P.get("align") === "right";
 document.documentElement.style.setProperty("--s", P.get("scale") || 1);
 if (P.get("opacity")) document.documentElement.style.setProperty("--panel-a", P.get("opacity"));
@@ -119,6 +191,8 @@ if (P.get("bg") === "1") document.body.classList.add("bg");
 if (P.get("fixer") === "0") document.body.classList.add("hide-fixer");
 
 let lastEvent = null;
+const rolloffEl = document.getElementById("rolloff");   // kept across renders (they hold running animations)
+const firstEl = document.getElementById("first");
 
 function panel(st, p, right, anim) {
   const g = GIG.gigs(st, p), fx = GIG.fixer(st, p), cred = GIG.cred(st, p), pairs = GIG.pairedIds(st, p);
@@ -138,9 +212,12 @@ function panel(st, p, right, anim) {
   const fixer = fx.length
     ? `<span class="tag">FIXER</span>` + fx.map(d => `<span class="own${p}">${GIG.dieSVG(d.sides, null)}</span>`).join("")
     : `<span class="tag">FIXER EMPTY</span>`;
-  return `<div class="panel p${p} ${right ? "right" : ""} ${st.active === p && !st.winner ? "active" : ""}">
+  const playing = st.first != null && !GIG.gameOver(st) && !GIG.matchOver(st);
+  return `<div class="panel p${p} ${right ? "right" : ""} ${st.active === p && playing ? "active" : ""}">
     <div class="head"><span class="name">${GIG.esc(st.players[p].name)}</span>
-      ${st.active === p && !st.winner ? `<span class="turn">TURN</span>` : ""}</div>
+      ${st.match.format === 3 ? `<span class="pips">${[0, 1].map(i =>
+        `<i class="${i < GIG.score(st, p) ? "on" : ""}"></i>`).join("")}</span>` : ""}
+      ${st.active === p && playing ? `<span class="turn">TURN</span>` : ""}</div>
     <div class="stats">
       <span class="count">${g.length}<small>/ ${GIG.WIN} GIGS</small></span>
       <span class="cred">&#9733; ${cred === null ? "&ndash;" : cred}<small>CRED</small></span>
@@ -153,26 +230,62 @@ function panel(st, p, right, anim) {
 
 function render(payload) {
   const st = payload.state;
+  lastSt = st;
+  GIG.setTimer(payload.timer, payload.sideboard);
   const ev = st.event;
   const anim = {};
-  if (lastEvent !== null && ev.n !== lastEvent && ev.type === "first") announceFirst(st);
+  const isNew = lastEvent !== null && ev.n !== lastEvent;
+  if (isNew && ev.type === "first") announceFirst(st);
   if (ev.type === "newGame" || ev.type === "undo") hideFirst();
+  renderRollOff(st, isNew && ev.type === "rollOff");
   if (lastEvent !== null && ev.n !== lastEvent) {
     const cls = { roll: "a-roll", value: "a-value", steal: "a-steal", swap: "a-steal" }[ev.type];
     if (cls) ev.dice.forEach(id => (anim[id] = cls));
   }
   lastEvent = ev.n;
 
-  let html;
-  if (only === "1" || only === "2") {
-    html = `<div class="wrap single ${alignRight ? "right" : ""}">${panel(st, +only, alignRight, anim)}</div>`;
-  } else {
-    html = `<div class="wrap">${panel(st, 1, false, anim)}
-      <div class="center"><span class="badge">${st.first == null ? "New game" : "Turn " + st.turn}</span>${st.overtime ? `<span class="badge ot">Overtime</span>` : ""}</div>
-      ${panel(st, 2, true, anim)}</div>`;
+  const center = `<div class="center">
+        <span class="clk" id="clk"></span>
+        <span class="badge sbb" id="sbb" style="display:none"></span>
+        <span class="badge">${st.first == null ? (st.match.game > 1 ? "Game " + st.match.game : "New match") : "Turn " + st.turn}</span>
+        ${st.match.format ? `<span class="badge sub">Bo${st.match.format}${st.match.format === 3 ? ` · Game ${st.match.game} · ${GIG.score(st, 1)}–${GIG.score(st, 2)}` : ""}</span>` : ""}
+        ${GIG.endProcLabel(st) ? `<span class="badge ot">Time · ${GIG.endProcLabel(st)}</span>` : ""}
+        ${st.overtime && !GIG.gameOver(st) ? `<span class="badge ot">Overtime</span>` : ""}</div>`;
+  // result banner
+  const sc = `${GIG.score(st, 1)}–${GIG.score(st, 2)}`;
+  let banner = "";
+  if (GIG.matchOver(st)) {
+    const mw = GIG.matchWinner(st);
+    banner = mw
+      ? `<div class="winner"><small>Night City Legend</small>${GIG.esc(st.players[mw].name)}
+           ${st.match.format === 3 || st.match.final ? `<small>wins the match ${sc}</small>` : ""}</div>`
+      : `<div class="winner"><small>Time</small>Draw<small>match ${sc}</small></div>`;
+  } else if (st.winner) {
+    banner = `<div class="winner"><small>Wins game ${st.match.game}</small>${GIG.esc(st.players[st.winner].name)}<small>${sc}</small></div>`;
+  } else if (st.draw) {
+    banner = `<div class="winner"><small>Game ${st.match.game}</small>Draw<small>${sc}</small></div>`;
   }
-  if (st.winner) html += `<div class="winner"><small>Night City Legend</small>${GIG.esc(st.players[st.winner].name)}</div>`;
-  document.getElementById("app").innerHTML = html;
+
+  const both = show !== "timer" && only !== "1" && only !== "2";
+  let html;
+  if (show === "timer") {
+    html = `<div class="wrap single">${center}</div>`;           // timer-only source: no banners
+  } else if (!both) {
+    html = `<div class="wrap single ${alignRight ? "right" : ""}">${panel(st, +only, alignRight, anim)}</div>${banner}`;
+  } else {
+    html = `<div class="wrap">${panel(st, 1, false, anim)}${center}${panel(st, 2, true, anim)}</div>`;
+  }
+  const app = document.getElementById("app");
+  app.innerHTML = html;
+  // Both panels: stack roll-off / goes-first / result under the centre badges. Otherwise they float centred.
+  const col = both && app.querySelector(".center");
+  if (col) {
+    col.append(rolloffEl, firstEl);
+    if (banner) col.insertAdjacentHTML("beforeend", banner);
+  } else if (show !== "timer") {
+    document.body.append(rolloffEl, firstEl);
+  }
+  tickClock();
 
   // Rolling numbers on freshly rolled dice
   Object.entries(anim).filter(([, c]) => c === "a-roll").forEach(([id]) => {
@@ -187,32 +300,59 @@ function render(payload) {
   });
 }
 
-// "X goes first" announcement; a random pick flickers between both names before landing.
+// Roll-off box (setup only): both d20s, the winner glows and gets to choose.
+let rollTimer = null;
+function renderRollOff(st, fresh) {
+  const el = rolloffEl;
+  const ro = st.rollOff;
+  // Best of 3, game 2+: no roll-off, the loser of the last game chooses.
+  if (GIG.matchOver(st)) { clearInterval(rollTimer); rollTimer = null; el.className = "rolloff"; return; }
+  if (st.first == null && st.match.game > 1) {
+    const who = GIG.chooser(st);
+    clearInterval(rollTimer); rollTimer = null;
+    el.innerHTML = `<small>Game ${st.match.game} · ${GIG.score(st, 1)}–${GIG.score(st, 2)}</small>
+      <div class="ro-res"><b class="c${who}">${GIG.esc(st.players[who].name)}</b> lost the last game &ndash; choosing who goes first</div>`;
+    el.className = "rolloff show done";
+    return;
+  }
+  if (st.first != null || !ro) { clearInterval(rollTimer); el.className = "rolloff"; return; }
+  if (!fresh && rollTimer) return;  // keep a running animation (e.g. on a name change mid-roll)
+  const die = p => `<div class="ro-p own${p} ${ro.winner === p ? "won" : ""}">
+      ${GIG.dieSVG(20, ro[p])}<span>${GIG.esc(st.players[p].name)}</span></div>`;
+  const result = ro.winner
+    ? `<b class="c${ro.winner}">${GIG.esc(st.players[ro.winner].name)}</b> wins the roll-off &ndash; choosing who goes first`
+    : `<b>Tie</b> &ndash; roll again!`;
+  el.innerHTML = `<small>Roll-off</small><div class="ro-dice">${die(1)}<em>VS</em>${die(2)}</div><div class="ro-res">${result}</div>`;
+  clearInterval(rollTimer); rollTimer = null;
+  if (!fresh) { el.className = "rolloff show done"; return; }
+  // rolling: cycle numbers, then reveal the result
+  el.className = "rolloff show rolling";
+  const vals = el.querySelectorAll(".die-val");
+  let n = 0;
+  rollTimer = setInterval(() => {
+    if (++n > 20) {
+      clearInterval(rollTimer); rollTimer = null;
+      vals[0].textContent = ro[1]; vals[1].textContent = ro[2];
+      el.className = "rolloff show done";
+      return;
+    }
+    vals.forEach(v => (v.textContent = 1 + Math.floor(Math.random() * 20)));
+  }, 60);
+}
+
+// "X goes first" announcement, naming the roll-off winner who chose.
 let firstTimers = [];
 function hideFirst() {
   firstTimers.forEach(clearTimeout); firstTimers = [];
-  document.getElementById("first").className = "first";
+  firstEl.className = "first";
 }
 function announceFirst(st) {
   hideFirst();
-  const el = document.getElementById("first");
-  const nameEl = el.querySelector(".who");
-  const show = (p, cls) => {
-    nameEl.textContent = st.players[p].name;
-    el.className = `first show c${p} ${cls || ""}`;
-  };
-  let delay = 0;
-  if (st.firstRandom) {
-    // decelerating flicker, ending on the chosen player
-    const steps = 14;
-    for (let i = 0; i < steps; i++) {
-      const p = ((steps - i) % 2 === 0) ? st.first : 3 - st.first;
-      firstTimers.push(setTimeout(() => show(p, "spin"), delay));
-      delay += 60 + i * i * 2.2;
-    }
-  }
-  firstTimers.push(setTimeout(() => show(st.first, "land"), delay));
-  firstTimers.push(setTimeout(hideFirst, delay + 3500));
+  const el = firstEl;
+  el.querySelector(".who").textContent = st.players[st.first].name;
+  el.querySelector(".by").textContent = st.chosenBy ? `chosen by ${st.players[st.chosenBy].name}` : "";
+  el.className = `first show land c${st.first}`;
+  firstTimers.push(setTimeout(hideFirst, 4000));
 }
 
 GIG.connect(render, ok => document.getElementById("offline").classList.toggle("show", !ok));

@@ -15,9 +15,21 @@ class GameError(Exception):
     pass
 
 
-def new_game(names=None):
-    """A fresh game in the setup step: nobody can act until `chooseFirst` picks the first player."""
+FORMATS = (1, 3)   # best of 1 / best of 3
+
+
+def new_game(names=None, match=None):
+    """A fresh game in the setup step: nobody can act until `chooseFirst` picks the first player.
+
+    `match` carries over between the games of a match:
+      format   1 | 3 | None (not chosen yet)
+      game     number of the current game in the match (1, 2, 3)
+      results  winners of the finished earlier games, e.g. [2, 1]
+    """
     names = names or {"1": "Player 1", "2": "Player 2"}
+    match = match or {"format": None, "game": 1, "results": []}
+    match.setdefault("id", "%x" % random.getrandbits(48))   # identifies the match (the server's timer follows it)
+    match.setdefault("final", False)                         # match ended by time: decided on standing
     dice = []
     for p in (1, 2):
         for s in SIZES:
@@ -33,9 +45,11 @@ def new_game(names=None):
     state = {
         "players": {"1": {"name": names.get("1", "Player 1")},
                     "2": {"name": names.get("2", "Player 2")}},
+        "match": match,
         "dice": dice,
         "first": None,               # 1 | 2 | None (= setup: not chosen yet)
-        "firstRandom": False,
+        "rollOff": None,             # {"1": d20, "2": d20, "winner": 1|2|None (tie)} - game 1 only
+        "chosenBy": None,            # player who picked the first player
         "active": None,
         "turn": 1,
         "rolledThisTurn": False,
@@ -43,12 +57,90 @@ def new_game(names=None):
         "turnStartedEmpty": False,   # did the current turn begin with both fixer areas empty?
         "emptyStreak": 0,            # consecutive such turns (rule 1.11.1)
         "winner": None,              # 1 | 2 | None
+        "draw": False,               # game ended in a draw (match-end procedure)
+        "timeUp": None,              # match time elapsed: {"turn": T, "lastTurn": T+3} (turn None = between games)
         "counter": 0,
         "event": {"n": 0, "type": "newGame", "dice": []},
         "log": [],
     }
-    _log(state, "New game - choose who goes first.")
+    if match["game"] == 1:
+        _log(state, "New match - choose best of 1 or best of 3.")
+    else:
+        _log(state, "Game %d - %s lost the last game and chooses who goes first."
+             % (match["game"], _name(state, chooser(state))))
     return state
+
+
+# ---------------------------------------------------------------- match helpers
+
+def wins_needed(state):
+    return 2 if state["match"]["format"] == 3 else 1
+
+
+def score(state, p):
+    """Games won in this match, the current game included once it has a winner. Draws count for nobody."""
+    return state["match"]["results"].count(p) + (1 if state["winner"] == p else 0)
+
+
+def game_over(state):
+    return bool(state["winner"] or state.get("draw"))
+
+
+def match_over(state):
+    """Decided by wins (2 in Bo3, 1 in Bo1), or ended by time (then decided on standing)."""
+    if not state["match"]["format"]:
+        return False
+    return state["match"].get("final") or any(score(state, p) >= wins_needed(state) for p in (1, 2))
+
+
+def match_winner(state):
+    """Match winner, or None while running / on a match draw (equal standing when time ran out)."""
+    if not match_over(state):
+        return None
+    s1, s2 = score(state, 1), score(state, 2)
+    return 1 if s1 > s2 else 2 if s2 > s1 else None
+
+
+def time_up(state):
+    """Match time elapsed (called by the server's clock). Starts the match-end procedure:
+    finish the current turn, then 3 more turns; 7+ Gigs at the end of the last one wins, otherwise a draw.
+    Between games (or after the game just ended) the match ends right away on the current standing."""
+    if state.get("timeUp"):
+        return
+    if game_over(state) or state.get("first") is None:
+        state["timeUp"] = {"turn": None, "lastTurn": None}
+        state["match"]["final"] = True
+        _log(state, "TIME! The match ends on the current standing.")
+        _log_match_result(state)
+    else:
+        t = state["turn"]
+        state["timeUp"] = {"turn": t, "lastTurn": t + 3}
+        _log(state, "TIME! Finish turn %d, then 3 more turns (until turn %d)." % (t, t + 3))
+    _event(state, "timeUp", [])
+
+
+def _end_game(state):
+    """Bookkeeping once a game ends (win or draw)."""
+    if state.get("timeUp"):
+        state["match"]["final"] = True   # no time left for another game
+    if match_over(state):
+        _log_match_result(state)
+    _event(state, "win", [])
+
+
+def _log_match_result(state):
+    w = match_winner(state)
+    sc = "%d-%d" % (score(state, 1), score(state, 2))
+    _log(state, "%s WINS THE MATCH! (%s)" % (_name(state, w), sc) if w else "The match is a DRAW (%s)." % sc)
+
+
+def chooser(state):
+    """Who decides the first player: game 1 -> roll-off winner, later games -> loser of the previous game."""
+    results = state["match"]["results"]
+    if state["match"]["game"] > 1 and results:
+        return 3 - results[-1]
+    ro = state.get("rollOff") or {}
+    return ro.get("winner")
 
 
 # ---------------------------------------------------------------- helpers
@@ -119,7 +211,7 @@ def _set_value(state, d, value):
 
 
 def _check_win(state, turn_start=False):
-    if state["winner"]:
+    if game_over(state):
         return
     if state["overtime"]:  # rule 1.11: 7+ Gigs at any time
         for p in (1, 2):
@@ -128,9 +220,10 @@ def _check_win(state, turn_start=False):
     elif turn_start and len(gigs(state, state["active"])) >= WIN_GIGS:  # rule 1.10
         state["winner"] = state["active"]
     if state["winner"]:
-        _log(state, "%s WINS with %d Gigs!" % (_name(state, state["winner"]),
-                                              len(gigs(state, state["winner"]))))
-        _event(state, "win", [])
+        w = state["winner"]
+        _log(state, "%s WINS game %d with %d Gigs! (%d-%d)" % (
+            _name(state, w), state["match"]["game"], len(gigs(state, w)), score(state, 1), score(state, 2)))
+        _end_game(state)
 
 
 # ---------------------------------------------------------------- actions
@@ -140,21 +233,90 @@ def apply(state, a):
     handler = ACTIONS.get(kind)
     if not handler:
         raise GameError("Unknown action %r." % kind)
-    if state["winner"] and kind not in ("newGame", "setName", "clearWinner"):
-        raise GameError("The game is over - undo, clear the winner or start a new game.")
-    if state.get("first") is None and kind not in ("chooseFirst", "setName"):
-        raise GameError("Choose who goes first.")
+    if state["match"].get("final") and kind not in ("newMatch", "setName", "clearWinner"):
+        raise GameError("The match is over - start a new match.")
+    if game_over(state) and kind not in ("newMatch", "nextGame", "setName", "clearWinner"):
+        raise GameError("The game is over - undo, clear the result, or go to the next game / a new match.")
+    if state.get("first") is None and kind not in ("setFormat", "rollOff", "chooseFirst", "setName", "newMatch"):
+        raise GameError("Set up the game first: choose who goes first.")
     handler(state, a)
+
+
+def _replace(state, new):
+    """Swap in a fresh game state, keeping the event counter rising so pages notice the change."""
+    new["event"]["n"] = state["event"]["n"] + 1
+    state.clear()
+    state.update(new)
+
+
+def _names(state):
+    return {k: v["name"] for k, v in state["players"].items()}
+
+
+def a_new_match(state, a):
+    fmt = a.get("format")
+    match = None
+    if fmt not in (None, ""):
+        fmt = _int(fmt, "Format")
+        if fmt not in FORMATS:
+            raise GameError("Format must be best of 1 or best of 3.")
+        match = {"format": fmt, "game": 1, "results": []}
+    _replace(state, new_game(_names(state), match))
+
+
+def a_next_game(state, a):
+    m = state["match"]
+    if not game_over(state):
+        raise GameError("The current game isn't over yet.")
+    if match_over(state):
+        raise GameError("The match is decided - start a new match.")
+    _replace(state, new_game(_names(state), {
+        "id": m["id"],   # same match: the match timer keeps running
+        "format": m["format"], "game": m["game"] + 1, "results": m["results"] + [state["winner"] or 0]}))
+
+
+def a_set_format(state, a):
+    if state["match"]["game"] != 1 or state.get("first") is not None:
+        raise GameError("The format can only be changed before the first game starts.")
+    fmt = _int(a.get("format"), "Format")
+    if fmt not in FORMATS:
+        raise GameError("Format must be best of 1 or best of 3.")
+    state["match"]["format"] = fmt
+    _log(state, "Match format: best of %d." % fmt)
+    _event(state, "format", [])
+
+
+def a_roll_off(state, a):
+    """Game 1: both players roll a d20; the higher roll chooses who goes first. Ties roll again."""
+    if state.get("first") is not None:
+        raise GameError("The game has already started.")
+    if not state["match"]["format"]:
+        raise GameError("Choose best of 1 or best of 3 first.")
+    if state["match"]["game"] > 1:
+        raise GameError("No roll-off after game 1 - the loser of the last game chooses.")
+    ro = state.get("rollOff")
+    if ro and ro.get("winner"):
+        raise GameError("%s already won the roll-off - undo to roll again." % _name(state, ro["winner"]))
+    r1, r2 = random.randint(1, 20), random.randint(1, 20)
+    winner = 1 if r1 > r2 else 2 if r2 > r1 else None
+    state["rollOff"] = {"1": r1, "2": r2, "winner": winner}
+    _log(state, "Roll-off: %s %d - %s %d. %s" % (
+        _name(state, 1), r1, _name(state, 2), r2,
+        "%s chooses who goes first." % _name(state, winner) if winner else "Tie - roll again!"))
+    _event(state, "rollOff", [])
 
 
 def a_choose_first(state, a):
     if state.get("first") is not None:
         raise GameError("The first player has already been chosen - start a new game to change it.")
-    choice = a.get("player")
-    rnd = choice == "random"
-    p = random.choice((1, 2)) if rnd else _player(choice)
-    state.update(first=p, active=p, firstRandom=rnd, turn=1)
-    _log(state, "%s goes first%s." % (_name(state, p), " (random)" if rnd else ""))
+    if not state["match"]["format"]:
+        raise GameError("Choose best of 1 or best of 3 first.")
+    who = chooser(state)
+    if not who:
+        raise GameError("Roll off first - the winner chooses who goes first.")
+    p = _player(a.get("player"))
+    state.update(first=p, active=p, chosenBy=who, turn=1)
+    _log(state, "%s chooses: %s goes first." % (_name(state, who), _name(state, p)))
     _event(state, "first", [])
 
 
@@ -162,6 +324,10 @@ def a_roll_in(state, a):
     d = _die(state, a.get("die"))
     if d["zone"] != "fixer":
         raise GameError("d%d is not in the fixer area." % d["sides"])
+    if d["owner"] != state["active"]:
+        raise GameError("Only %s can roll in a Gig - it's their turn." % _name(state, state["active"]))
+    if state["rolledThisTurn"]:
+        raise GameError("%s already rolled in a Gig this turn." % _name(state, state["active"]))
     others = [x for x in fixer(state, d["owner"]) if x is not d]
     if d["sides"] == 20 and others:
         raise GameError("The d20 can only be rolled in last (rule 8.6.5.1.1).")
@@ -173,8 +339,7 @@ def a_roll_in(state, a):
             raise GameError("A d%d can only show 1-%d." % (d["sides"], d["sides"]))
     state["counter"] += 1
     d.update(zone="gig", controller=d["owner"], value=value, order=state["counter"])
-    if d["owner"] == state["active"]:
-        state["rolledThisTurn"] = True
+    state["rolledThisTurn"] = True
     _log(state, "%s %s d%d: %d" % (_name(state, d["owner"]), how, d["sides"], value))
     _event(state, "roll", [d["id"]])
     _check_win(state)
@@ -238,7 +403,27 @@ def a_to_fixer(state, a):
     _event(state, "fixer", [d["id"]])
 
 
+def must_roll(state):
+    """The active player still has to roll in a Gig before ending the turn."""
+    return not state["rolledThisTurn"] and bool(fixer(state, state["active"]))
+
+
 def a_end_turn(state, a):
+    if must_roll(state):
+        raise GameError("%s must roll in a Gig before ending the turn." % _name(state, state["active"]))
+    # Match-end procedure: at the end of the 3rd extra turn, 7+ Gigs wins, otherwise the game is a draw.
+    tu = state.get("timeUp")
+    if tu and tu.get("lastTurn") and state["turn"] >= tu["lastTurn"]:
+        leader = next((p for p in (1, 2) if len(gigs(state, p)) >= WIN_GIGS), None)
+        if leader:
+            state["winner"] = leader
+            _log(state, "%s WINS game %d at the end of the last turn with %d Gigs! (%d-%d)" % (
+                _name(state, leader), state["match"]["game"], len(gigs(state, leader)), score(state, 1), score(state, 2)))
+        else:
+            state["draw"] = True
+            _log(state, "Game %d is a DRAW - nobody has 7 Gigs after the last turn." % state["match"]["game"])
+        _end_game(state)
+        return
     # Overtime begins after two consecutive turns that began with both fixer areas empty (1.11.1).
     state["emptyStreak"] = state["emptyStreak"] + 1 if state["turnStartedEmpty"] else 0
     if not state["overtime"] and state["emptyStreak"] >= 2:
@@ -272,11 +457,18 @@ def a_set_name(state, a):
 
 def a_clear_winner(state, a):
     state["winner"] = None
-    _log(state, "Winner cleared.")
+    state["draw"] = False
+    tu = state.get("timeUp")
+    state["match"]["final"] = bool(tu and tu.get("turn") is None)  # time ran out between games: still over
+    _log(state, "Result cleared - the game continues.")
     _event(state, "clearWinner", [])
 
 
 ACTIONS = {
+    "newMatch": a_new_match,
+    "nextGame": a_next_game,
+    "setFormat": a_set_format,
+    "rollOff": a_roll_off,
     "chooseFirst": a_choose_first,
     "rollIn": a_roll_in,
     "adjust": a_adjust,
@@ -288,5 +480,5 @@ ACTIONS = {
     "toggleOvertime": a_toggle_overtime,
     "setName": a_set_name,
     "clearWinner": a_clear_winner,
-    # "newGame" and "undo" are handled by the server (they touch history).
+    # "undo" is handled by the server (it touches history).
 }

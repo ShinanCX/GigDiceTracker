@@ -26,11 +26,20 @@ docker run -d --name gigdice -p 8080:8080 -e CONTROL_KEY=secret -v gigdice-data:
 
 ## Pages
 
-- `/control`: the control panel, laid out for a phone. Every new game starts in a setup step: pick **"<name> starts"** or **🎲 Random**. The overlay announces the choice, and nothing can be rolled until a choice is made. Tap a fixer die to roll it in. It rolls straight away, and **Undo** takes back a wrong tap. Tap a Gig to change its value, steal it, swap it, or send it back to the fixer area. **End turn** and **Undo** are in the top bar. Names, overtime and New game are in the ⋯ menu.
+- `/control`: the control panel, laid out for a phone. A new match starts with choosing **Best of 1** or **Best of 3**. In a Best of 3, **Next game** appears after each game, and from game 2 on the loser of the previous game chooses who goes first, with no roll-off. The overlay shows the format, game number, score and win pips. Game 1 starts with a **d20 roll-off**: each player rolls a d20, and ties roll again. The higher roll chooses who goes first. The overlay shows both d20s rolling, then announces the choice. Nothing can be rolled in until a choice is made. Tap a fixer die to roll it in. It rolls straight away, and **Undo** takes back a wrong tap. Tap a Gig to change its value, steal it, swap it, or send it back to the fixer area. **End turn** and **Undo** are in the top bar. Names, overtime and New game are in the ⋯ menu.
 - `/overlay`: OBS browser source. The background is transparent. Suggested size: 1920×300.
   - `?player=1` or `?player=2` shows one panel only. Use two browser sources to place each player freely.
   - `&align=right` mirrors a single panel.
   - `&fixer=0` hides the fixer row. `&scale=1.3` changes the size. `&opacity=0.8` sets how see-through the panel backgrounds are, from 0 to 1 (default 0.94). `&bg=1` adds a dark backdrop for previewing.
+
+## Match timer
+
+- **Best of 1: 30 minutes. Best of 3: 50 minutes for the whole match.** The clock starts when game 1 begins and keeps running between games.
+- The clock is shown in the control panel, with **Pause/Resume**, and in the overlay's centre column. `/overlay?show=timer` shows only the clock.
+- **Match-end procedure:** when time runs out, the current turn is finished, then 3 more turns are played. At the end of the last turn, a player with 7+ Gigs wins the game. Otherwise the game is a draw. The normal win at the start of a turn and overtime still apply during these turns.
+- Once time is up, there are no further games, and the match is decided on standing. For example, 1–0 followed by a draw means the player on 1 wins the match. An equal standing is a match draw. If time runs out between games, the match ends on the current standing.
+- Undo never turns the clock back.
+- **Sideboard timer (3 minutes, information only).** In a Best of 1 it runs before the match, from choosing the format until the first player is chosen. In a Best of 3 it runs after each game until **Next game**. It's shown in the control panel, with a **Stop** button, and as a yellow badge in the overlay. The match clock keeps running while players sideboard.
 
 ## Reverse proxy (nginx)
 
@@ -48,6 +57,7 @@ location / {
 
 ## Rules it enforces
 
+- Only the player whose turn it is can roll in a Gig, once per turn. **End turn** stays locked until they have, unless their fixer area is already empty.
 - The d20 is always rolled in last. Values stay between 1 and the die's number of sides, and an adjustment to the current value is rejected.
 - At the start of a turn, a player with 7+ Gigs wins.
 - Overtime starts after two consecutive turns in which both fixer areas began empty. From then on, 7+ Gigs wins immediately.

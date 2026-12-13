@@ -32,10 +32,25 @@
           border: 1px solid var(--yellow); text-align: center; }
   .pick b { display: block; font-size: 1.2rem; margin-bottom: .7rem; color: var(--yellow); letter-spacing: .04em; }
   .pick small { display: block; margin-top: .6rem; color: var(--muted); }
-  .pick-btns { display: grid; grid-template-columns: 1fr auto 1fr; gap: .5rem; }
-  .pick-btns button { padding: .9rem .5rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pick-btns .p1b { border-color: var(--p1); color: var(--p1); }
-  .pick-btns .p2b { border-color: var(--p2); color: var(--p2); }
+  .pick .two button, .pick .wide { padding: .9rem .5rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick .wide { width: 100%; }
+  .pick .p1b { border-color: var(--p1); color: var(--p1); }
+  .pick .p2b { border-color: var(--p2); color: var(--p2); }
+  .pick p { margin: 0 0 .5rem; }
+  .pick .fmt { padding: 1.1rem .5rem; font-size: 1.1rem; font-weight: 700; border-color: var(--yellow); }
+  .fmt-tag { display: inline-block; font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
+             margin-bottom: .5rem; }
+  .fmt-tag a { color: var(--yellow); }
+  .banner.win .wide { display: block; width: 100%; margin-top: .6rem; background: #000; color: var(--yellow);
+                      border-color: #000; font-weight: 700; }
+  .ro { display: flex; align-items: center; justify-content: center; gap: 1.2rem; margin: 0 0 .8rem; }
+  .ro em { color: var(--muted); font-style: normal; letter-spacing: .1em; }
+  .ro-die { display: flex; flex-direction: column; align-items: center; gap: .2rem; opacity: .75; }
+  .ro-die .die { width: 3.6rem; height: 3.6rem; }
+  .ro-die span { font-size: .8rem; color: var(--muted); max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ro-die.won { opacity: 1; }
+  .ro-die.won .die { filter: drop-shadow(0 0 10px var(--yellow)); }
+  .ro-die.won span { color: var(--yellow); font-weight: 700; }
 
   main { display: grid; gap: .8rem; padding: .8rem; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
   .card { --c: var(--p1); background: var(--card); border: 1px solid var(--line); border-top: 3px solid var(--c);
@@ -88,6 +103,19 @@
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
   .muted { color: var(--muted); font-size: .85rem; }
 
+  .clock { display: flex; align-items: center; gap: .8rem; margin: .7rem .8rem 0; padding: .5rem .8rem;
+           background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  .clock[hidden] { display: none; }
+  .clock .ct { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+  .clock .ci { flex: 1; color: var(--muted); font-size: .85rem; }
+  .clock.low .ct { color: var(--yellow); }
+  .clock.out { border-color: #ff1e1e; }
+  .clock.out .ct, .clock.out .ci { color: #ff5a5a; font-weight: 700; }
+  .clock.paused .ct { opacity: .5; }
+  .clock.paused .ci { color: var(--yellow); font-weight: 700; }
+  .clock.sb { border-left: 3px solid var(--yellow); }
+  .clock.sb .ct { font-size: 1.3rem; }
+
   .toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); z-index: 20; background: #ff2a6d;
            color: #fff; padding: .6rem 1rem; border-radius: 8px; font-weight: 600; max-width: 90vw; display: none; }
   .toast.show { display: block; }
@@ -101,6 +129,16 @@
   <button id="endBtn" class="primary">End turn</button>
   <button id="moreBtn" aria-label="Menu">&#8943;</button>
 </header>
+<div class="clock" id="clock" hidden>
+  <span class="ct" id="clockTime">--:--</span>
+  <span class="ci" id="clockInfo"></span>
+  <button id="pauseBtn">&#10074;&#10074; Pause</button>
+</div>
+<div class="clock sb" id="sbClock" hidden>
+  <span class="ct" id="sbTime">03:00</span>
+  <span class="ci" id="sbInfo">Sideboarding</span>
+  <button id="sbStop">&#9632; Stop</button>
+</div>
 <div id="banners"></div>
 <main id="players"></main>
 <details class="log" id="logBox"><summary>Game log</summary><ol id="log"></ol></details>
@@ -136,32 +174,103 @@ function toast(msg) {
 }
 const name = p => S.players[p].name;
 
+// ---------------------------------------------------------------- setup
+// Game 1: choose format -> d20 roll-off -> winner chooses. Later games: loser of the last game chooses.
+const fmtLabel = st => st.match.format ? `Best of ${st.match.format}` : "";
+function chooseButtons(st, who) {
+  const o = 3 - who;
+  return `<p class="muted">${GIG.esc(name(who))}, who goes first?</p>
+    <div class="two">
+      <button class="p${who}b" data-first="${who}">${GIG.esc(name(who))} (me)</button>
+      <button class="p${o}b" data-first="${o}">${GIG.esc(name(o))}</button>
+    </div>`;
+}
+function setupBox(st) {
+  const m = st.match;
+  if (!m.format) {
+    return `<div class="pick"><b>New match</b>
+      <p class="muted">What are you playing?</p>
+      <div class="two"><button class="fmt" data-format="1">Best of 1</button><button class="fmt" data-format="3">Best of 3</button></div>
+      <small>Set player names first via &#8943; if you like.</small></div>`;
+  }
+  if (m.game > 1) {
+    const who = GIG.chooser(st);
+    return `<div class="pick"><span class="fmt-tag">${fmtLabel(st)} · Game ${m.game} · ${GIG.score(st, 1)}–${GIG.score(st, 2)}</span>
+      <b>${GIG.esc(name(who))} lost the last game</b>${chooseButtons(st, who)}</div>`;
+  }
+  const ro = st.rollOff;
+  const d20 = p => `<div class="ro-die own${p} ${ro && ro.winner === p ? "won" : ""}">
+      ${GIG.dieSVG(20, ro ? ro[p] : "?")}<span>${GIG.esc(name(p))}</span></div>`;
+  const tag = `<span class="fmt-tag">${fmtLabel(st)} · Game 1${!ro ? ` · <a href="#" data-format="${m.format === 3 ? 1 : 3}">switch to Bo${m.format === 3 ? 1 : 3}</a>` : ""}</span>`;
+  let body;
+  if (!ro) {
+    body = `<b>Roll-off</b>
+      <div class="ro">${d20(1)}<em>vs</em>${d20(2)}</div>
+      <button class="primary wide" data-rolloff>&#127922; Roll a d20 for both players</button>
+      <small>The higher roll chooses who goes first. Set player names first via &#8943; if you like.</small>`;
+  } else if (!ro.winner) {
+    body = `<b>Tie – roll again!</b>
+      <div class="ro">${d20(1)}<em>vs</em>${d20(2)}</div>
+      <button class="primary wide" data-rolloff>&#127922; Roll again</button>`;
+  } else {
+    body = `<b>${GIG.esc(name(ro.winner))} wins the roll-off</b>
+      <div class="ro">${d20(1)}<em>vs</em>${d20(2)}</div>${chooseButtons(st, ro.winner)}`;
+  }
+  return `<div class="pick">${tag}${body}</div>`;
+}
+
+// After a game / at the end of the match: result + "Next game" (Bo3, undecided) or "New match"
+function resultBox(st) {
+  const sc = `${GIG.score(st, 1)}–${GIG.score(st, 2)}`;
+  const game = st.winner ? `${GIG.esc(name(st.winner))} wins game ${st.match.game}` :
+               st.draw ? `Game ${st.match.game} is a draw` : "";
+  if (GIG.matchOver(st)) {
+    const mw = GIG.matchWinner(st);
+    const byTime = st.match.final ? ` <small>(time – decided on standing)</small>` : "";
+    return `<div class="banner win">${game ? game + "<br>" : ""}
+      ${mw ? `&#9733; ${GIG.esc(name(mw))} wins the match ${sc} &#9733;` : `The match is a draw ${sc}`}${byTime}
+      <button class="wide" data-newmatch>New match</button></div>`;
+  }
+  return `<div class="banner win">${game} · ${sc}<button class="wide" data-nextgame>Next game &rarr;</button></div>`;
+}
+
 // ---------------------------------------------------------------- main render
 function render() {
   const st = S;
   const setup = st.first == null;
-  $("turnInfo").textContent = setup ? "New game" : st.winner ? `${name(st.winner)} won` : `Turn ${st.turn} · ${name(st.active)}`;
-  $("subInfo").textContent = setup ? "Choose who goes first" : st.winner ? "Undo, or start a new game from the menu" :
-    (st.rolledThisTurn ? "Gig rolled in this turn" : "Start phase: roll in a Gig from the fixer");
+  const over = GIG.gameOver(st), mOver = GIG.matchOver(st);
+  const playing = !setup && !over && !mOver;
+  const mtag = st.match.format ? ` · Bo${st.match.format} G${st.match.game}` : "";
+  $("turnInfo").textContent = (mOver ? "Match over" : setup ? (st.match.game > 1 ? `Game ${st.match.game}` : "New match") :
+    st.winner ? `${name(st.winner)} won` : st.draw ? "Draw" : `Turn ${st.turn} · ${name(st.active)}`) + mtag;
+  // must match game.must_roll(): the active player has to roll in a Gig before ending the turn
+  const mustRoll = playing && !st.rolledThisTurn && GIG.fixer(st, st.active).length > 0;
+  $("subInfo").textContent = mOver ? "Start a new match from the result box" :
+    setup ? (!st.match.format ? "Choose best of 1 or best of 3" :
+      GIG.chooser(st) ? `${name(GIG.chooser(st))} chooses who goes first` : "Roll off: d20 each, higher roll chooses") :
+    over ? "Continue with the next game" :
+    mustRoll ? "Roll in a Gig from the fixer to end the turn" :
+    st.rolledThisTurn ? "Gig rolled in – end the turn when done" : "Fixer area empty – nothing to roll";
   $("undoBtn").disabled = !canUndo;
-  $("endBtn").disabled = !!st.winner || setup;
+  $("endBtn").disabled = !playing || mustRoll;
 
+  const ep = GIG.endProcLabel(st);
   $("banners").innerHTML =
-    (setup ? `<div class="pick"><b>Who goes first?</b>
-        <div class="pick-btns">
-          <button class="p1b" data-first="1">${GIG.esc(name(1))} starts</button>
-          <button class="primary" data-first="random">&#127922; Random</button>
-          <button class="p2b" data-first="2">${GIG.esc(name(2))} starts</button>
-        </div><small>Set player names first via &#8943; if you like.</small></div>` : "") +
-    (st.winner ? `<div class="banner win">&#9733; ${GIG.esc(name(st.winner))} is a Night City Legend &#9733;</div>` : "") +
-    (st.overtime && !st.winner ? `<div class="banner ot">OVERTIME – 7 Gigs wins immediately</div>` : "");
+    (setup && !mOver ? setupBox(st) : "") +
+    (over || mOver ? resultBox(st) : "") +
+    (ep ? `<div class="banner ot">TIME · ${ep}<br><small>After turn ${st.timeUp.lastTurn}: 7+ Gigs wins, otherwise a draw</small></div>` : "") +
+    (st.overtime && playing ? `<div class="banner ot">OVERTIME – 7 Gigs wins immediately</div>` : "");
 
   $("players").innerHTML = [1, 2].map(p => {
     const g = GIG.gigs(st, p), fx = GIG.fixer(st, p), cred = GIG.cred(st, p), pairs = GIG.pairedIds(st, p);
     const fresh = new Set(newEvent && st.event.type === "roll" ? st.event.dice : []);
     const d20locked = fx.length > 1;
-    return `<section class="card p${p} ${st.active === p && !st.winner ? "active" : ""}">
-      <h2>${GIG.esc(name(p))} ${st.active === p && !st.winner ? `<span class="tag">TURN</span>` : ""}</h2>
+    // Only the active player can roll in, and only once per turn.
+    const canRoll = playing && st.active === p && !st.rolledThisTurn;
+    const fxLabel = d => !playing ? "" : !canRoll ? (st.active === p && st.rolledThisTurn ? "done" : "wait")
+                       : d.sides === 20 && d20locked ? "last" : "roll";
+    return `<section class="card p${p} ${st.active === p && playing ? "active" : ""}">
+      <h2>${GIG.esc(name(p))} ${st.active === p && playing ? `<span class="tag">TURN</span>` : ""}</h2>
       <div class="nums"><span><b>${g.length}</b> / ${GIG.WIN} Gigs</span>
         <span class="cred">&#9733; <b>${cred === null ? "–" : cred}</b> Street Cred</span></div>
       <div class="section">GIG AREA</div>
@@ -172,9 +281,9 @@ function render() {
         </button>`).join("") || `<span class="none">No Gigs – Street Cred is Null</span>`}</div>
       <div class="section">FIXER AREA</div>
       <div class="row fx">${fx.map(d => `
-        <button class="dbtn own${p}" data-fixer="${d.id}" ${st.winner || setup || (d.sides === 20 && d20locked) ? "disabled" : ""}
-          title="${d.sides === 20 && d20locked ? "d20 is always rolled in last" : "Roll in"}">
-          ${GIG.dieSVG(d.sides, null)}<span>${d.sides === 20 && d20locked ? "last" : "roll"}</span>
+        <button class="dbtn own${p}" data-fixer="${d.id}" ${!canRoll || (d.sides === 20 && d20locked) ? "disabled" : ""}
+          title="${!canRoll ? "Not this player's roll right now" : d.sides === 20 && d20locked ? "d20 is always rolled in last" : "Roll in"}">
+          ${GIG.dieSVG(d.sides, null)}<span>${fxLabel(d)}</span>
         </button>`).join("") || `<span class="none">Fixer area empty</span>`}</div>
     </section>`;
   }).join("");
@@ -195,8 +304,41 @@ $("players").addEventListener("click", e => {
 });
 $("banners").addEventListener("click", e => {
   const b = e.target.closest("[data-first]");
-  if (b) act({ type: "chooseFirst", player: b.dataset.first === "random" ? "random" : +b.dataset.first });
+  if (b) act({ type: "chooseFirst", player: +b.dataset.first });
+  if (e.target.closest("[data-rolloff]")) act({ type: "rollOff" });
+  if (e.target.closest("[data-nextgame]")) act({ type: "nextGame" });
+  if (e.target.closest("[data-newmatch]")) act({ type: "newMatch" });
+  const f = e.target.closest("[data-format]");
+  if (f) { e.preventDefault(); act({ type: "setFormat", format: +f.dataset.format }); }
 });
+// ---------------------------------------------------------------- match clock
+function tickClock() {
+  // sideboard timer (information only)
+  const sbLeft = GIG.sideboardLeft(), sbEl = $("sbClock");
+  sbEl.hidden = sbLeft === null;
+  if (sbLeft !== null) {
+    $("sbTime").textContent = GIG.clock(sbLeft);
+    $("sbInfo").textContent = sbLeft <= 0 ? "SIDEBOARD TIME IS UP" :
+      S && S.match.format === 1 ? "Sideboarding before the match" : "Sideboarding before the next game";
+    sbEl.className = "clock sb" + (sbLeft <= 0 ? " out" : sbLeft <= 30 ? " low" : "");
+  }
+
+  const t = GIG.timerInfo(), el = $("clock");
+  el.hidden = !t;
+  if (!t) return;
+  const out = t.expired || t.remaining <= 0;
+  $("clockTime").textContent = GIG.clock(t.remaining);
+  $("clockInfo").textContent = out ? (S && GIG.endProcLabel(S) ? `TIME · ${GIG.endProcLabel(S)}` : "TIME") :
+    !t.running ? (S && GIG.matchOver(S) ? "Match over" : "PAUSED") : `Bo${S ? S.match.format : ""} match time`;
+  el.className = "clock" + (out ? " out" : !t.running ? " paused" : t.remaining <= 300 ? " low" : "");
+  const pb = $("pauseBtn");
+  pb.disabled = out || (S && GIG.matchOver(S));
+  pb.innerHTML = t.running ? "&#10074;&#10074; Pause" : "&#9654; Resume";
+}
+setInterval(tickClock, 250);
+$("pauseBtn").onclick = () => act({ type: "toggleTimer" });
+$("sbStop").onclick = () => act({ type: "stopSideboard" });
+
 $("endBtn").onclick = () => act({ type: "endTurn" });
 $("undoBtn").onclick = () => act({ type: "undo" });
 $("moreBtn").onclick = openMenu;
@@ -268,11 +410,11 @@ function openMenu() {
       <div class="stack">
         <button data-names>Save names</button>
         <button data-ot>${S.overtime ? "Turn overtime OFF" : "Start overtime now"}</button>
-        ${S.winner ? `<button data-clear>Clear winner (continue game)</button>` : ""}
+        ${S.winner || S.draw ? `<button data-clear>Clear result (continue game)</button>` : ""}
         ${confirmNew
-          ? `<p class="muted">Reset all dice and start a new game? (Undo can bring the old game back.)</p>
-             <div class="two"><button class="danger" data-new>Yes, new game</button><button data-nonew>Keep playing</button></div>`
-          : `<button class="danger" data-asknew>New game…</button>`}
+          ? `<p class="muted">Abandon this match and start a new one? (Undo can bring it back.)</p>
+             <div class="two"><button class="danger" data-new>Yes, new match</button><button data-nonew>Keep playing</button></div>`
+          : `<button class="danger" data-asknew>New match…</button>`}
         <p class="muted">OBS overlay URL: <code>${location.origin}/overlay</code></p>
         <button data-close>Close</button>
       </div>`, el => {
@@ -283,7 +425,7 @@ function openMenu() {
         el.querySelector("[data-ot]").onclick = () => doAndClose({ type: "toggleOvertime" });
         const c = el.querySelector("[data-clear]"); if (c) c.onclick = () => doAndClose({ type: "clearWinner" });
         const a = el.querySelector("[data-asknew]"); if (a) a.onclick = () => { confirmNew = true; draw(); };
-        const n = el.querySelector("[data-new]"); if (n) n.onclick = () => doAndClose({ type: "newGame" });
+        const n = el.querySelector("[data-new]"); if (n) n.onclick = () => doAndClose({ type: "newMatch" });
         const k = el.querySelector("[data-nonew]"); if (k) k.onclick = () => { confirmNew = false; draw(); };
         el.querySelector("[data-close]").onclick = closeSheet;
       });
@@ -293,7 +435,7 @@ function openMenu() {
 
 let lastEventN = null, newEvent = false;
 GIG.connect(p => {
-  S = p.state; canUndo = p.canUndo;
+  S = p.state; canUndo = p.canUndo; GIG.setTimer(p.timer, p.sideboard);
   newEvent = lastEventN !== null && S.event.n !== lastEventN;  // animate only real changes, not the first load
   lastEventN = S.event.n;
   render();

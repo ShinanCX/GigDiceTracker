@@ -22,6 +22,7 @@ import os
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -37,63 +38,173 @@ HISTORY_LIMIT = 200
 PAGES = {"/": "index.html", "/overlay": "overlay.html", "/control": "control.html"}
 
 
+MATCH_SECONDS = {1: 30 * 60, 3: 50 * 60}   # best of 1: 30 min, best of 3: 50 min for the whole match
+SIDEBOARD_SECONDS = 3 * 60                  # sideboarding: Bo1 before the match, Bo3 between games
+
+
+def new_timer(match_id):
+    return {"matchId": match_id, "duration": None, "started": False, "running": False,
+            "runningSince": None, "elapsed": 0.0, "expired": False}
+
+
 class Store:
+    """Game state + undo history + the match clock.
+
+    The clock lives outside the undoable game state: undo never turns back time, and pausing isn't undone.
+    It starts when game 1 begins, runs across all games of the match and stops when the match is over."""
+
     def __init__(self):
         self.cond = threading.Condition()
-        self.history = []
+        self.history = []   # (state, timer) snapshots
         self.version = 0
-        self.state = self._load() or game.new_game()
+        self.state, self.timer = self._load()
+        # sideboard timer (information only): {"key": which sideboarding phase, "endsAt": epoch, "active": bool}
+        self.sideboard = {"key": None, "endsAt": None, "active": False, "stopped": False}
+        self._sync_timer()
+        threading.Thread(target=self._clock, daemon=True).start()
 
+    # ---- persistence
     def _load(self):
         try:
             with open(STATE_FILE, encoding="utf-8") as f:
-                state = json.load(f)
-            return state if "dice" in state else None
-        except (OSError, ValueError):
-            return None
+                saved = json.load(f)
+            state, timer = saved.get("state"), saved.get("timer")
+            if state and "dice" in state and "match" in state and "id" in state["match"] and timer:
+                if timer["running"]:  # the server was down: don't count that time
+                    timer["runningSince"] = time.time()
+                return state, timer
+        except (OSError, ValueError, AttributeError):
+            pass
+        state = game.new_game()  # no save, or one from an older version: start fresh
+        return state, new_timer(state["match"]["id"])
 
     def _save(self):
         try:
             os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
             tmp = STATE_FILE + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.state, f)
+                json.dump({"state": self.state, "timer": self.timer}, f)
             os.replace(tmp, STATE_FILE)
         except OSError as e:
             print("Could not save state:", e)
 
+    # ---- clock
+    def _used(self):
+        t = self.timer
+        return t["elapsed"] + (time.time() - t["runningSince"] if t["running"] else 0)
+
+    def _stop(self):
+        t = self.timer
+        if t["running"]:
+            t["elapsed"] = self._used()
+            t["running"] = False
+
+    def _sync_timer(self):
+        """Keep the clock in step with the game after every change."""
+        m, t = self.state["match"], self.timer
+        if t["matchId"] != m["id"] or (m["game"] == 1 and self.state["first"] is None and not m.get("final")):
+            self.timer = t = new_timer(m["id"])   # new match, or back in game-1 setup: clock not started
+        if not t["started"] and self.state["first"] is not None and m["format"]:
+            t.update(duration=MATCH_SECONDS[m["format"]], started=True, running=True, runningSince=time.time())
+        if t["expired"] and not self.state.get("timeUp") and not game.match_over(self.state):
+            game.time_up(self.state)   # e.g. an undo went back to before time was called
+        if game.match_over(self.state):
+            self._stop()   # freeze the clock at the end of the match
+        self._sync_sideboard()
+
+    def _sideboard_phase(self):
+        """Key of the current sideboarding phase, or None.
+        Bo1: before the match (until the first player is chosen). Bo3: after a game, until "next game"."""
+        st, m = self.state, self.state["match"]
+        if m.get("final") or game.match_over(st):
+            return None
+        if m["format"] == 1 and m["game"] == 1 and st["first"] is None:
+            return "%s:pre" % m["id"]
+        if m["format"] == 3 and game.game_over(st):
+            return "%s:after%d" % (m["id"], m["game"])
+        return None
+
+    def _sync_sideboard(self):
+        sb, key = self.sideboard, self._sideboard_phase()
+        if key is None:
+            sb["active"] = False
+        elif key != sb["key"]:   # a new sideboarding phase: start 3 minutes
+            sb.update(key=key, endsAt=time.time() + SIDEBOARD_SECONDS, active=True, stopped=False)
+        else:                    # same phase again (e.g. undo of "next game"): original end time, unless stopped by hand
+            sb["active"] = not sb.get("stopped")
+
+    def _clock(self):
+        while True:
+            time.sleep(0.25)
+            with self.cond:
+                t = self.timer
+                if t["running"] and t["duration"] and self._used() >= t["duration"]:
+                    t.update(elapsed=float(t["duration"]), running=False, expired=True)
+                    if not game.match_over(self.state):
+                        game.time_up(self.state)
+                    self._sync_timer()
+                    self._changed()
+
+    def _toggle_pause(self):
+        t = self.timer
+        if not t["started"]:
+            raise game.GameError("The match timer starts when game 1 begins.")
+        if t["expired"] or game.match_over(self.state):
+            raise game.GameError("The match timer has already ended.")
+        if t["running"]:
+            self._stop()
+            game._log(self.state, "Timer paused.")
+        else:
+            t.update(running=True, runningSince=time.time())
+            game._log(self.state, "Timer resumed.")
+
+    # ---- api
     def snapshot(self):
         with self.cond:
             return self._payload()
 
     def _payload(self):
-        return {"version": self.version, "canUndo": bool(self.history), "state": self.state}
+        t = self.timer
+        timer = {"duration": t["duration"], "started": t["started"], "running": t["running"], "expired": t["expired"],
+                 "remaining": max(0.0, t["duration"] - self._used()) if t["duration"] else None}
+        sb = self.sideboard
+        sideboard = {"remaining": max(0.0, sb["endsAt"] - time.time())} if sb["active"] else None
+        return {"version": self.version, "canUndo": bool(self.history), "state": self.state,
+                "timer": timer, "sideboard": sideboard}
+
+    def _changed(self):
+        self.version += 1
+        self._save()
+        self.cond.notify_all()
 
     def apply(self, action):
         with self.cond:
             kind = action.get("type")
-            if kind == "undo":
+            if kind == "toggleTimer":
+                self._toggle_pause()
+            elif kind == "stopSideboard":
+                if not self.sideboard["active"]:
+                    raise game.GameError("No sideboard timer is running.")
+                self.sideboard.update(active=False, stopped=True)
+            elif kind == "undo":
                 if not self.history:
                     raise game.GameError("Nothing to undo.")
-                self.state = self.history.pop()
+                state, timer = self.history.pop()
+                if state["match"]["id"] != self.state["match"]["id"]:
+                    self.timer = timer   # undoing a "new match": bring that match's clock back too
+                self.state = state
                 self.state["event"] = {"n": self.state["event"]["n"] + 1000, "type": "undo", "dice": []}
             else:
-                before = copy.deepcopy(self.state)
+                before = (copy.deepcopy(self.state), copy.deepcopy(self.timer))
                 try:
-                    if kind == "newGame":
-                        names = {k: v["name"] for k, v in self.state["players"].items()}
-                        self.state = game.new_game(names)
-                        self.state["event"]["n"] = before["event"]["n"] + 1
-                    else:
-                        game.apply(self.state, action)
+                    game.apply(self.state, action)
                 except Exception:
-                    self.state = before
+                    self.state = before[0]
                     raise
                 self.history.append(before)
                 del self.history[:-HISTORY_LIMIT]
-            self.version += 1
-            self._save()
-            self.cond.notify_all()
+            self._sync_timer()
+            self._changed()
             return self._payload()
 
     def wait(self, seen, timeout):
