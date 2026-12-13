@@ -29,6 +29,7 @@ def new_game(names=None, match=None):
     names = names or {"1": "Player 1", "2": "Player 2"}
     match = match or {"format": None, "game": 1, "results": []}
     match.setdefault("id", "%x" % random.getrandbits(48))   # identifies the match (the server's timer follows it)
+    match.setdefault("linkId", "%x" % random.getrandbits(48))  # player links follow it (kept by a rematch)
     match.setdefault("final", False)                         # match ended by time: decided on standing
     dice = []
     for p in (1, 2):
@@ -64,7 +65,8 @@ def new_game(names=None, match=None):
         "log": [],
     }
     if match["game"] == 1:
-        _log(state, "New match - choose best of 1 or best of 3.")
+        if not match.get("format"):
+            _log(state, "New match - choose best of 1 or best of 3.")
     else:
         _log(state, "Game %d - %s lost the last game and chooses who goes first."
              % (match["game"], _name(state, chooser(state))))
@@ -228,7 +230,7 @@ def _check_win(state, turn_start=False):
 
 # ---------------------------------------------------------------- permissions (remote play)
 
-HOST_ONLY = {"setFormat", "nextGame", "newMatch", "clearWinner", "toggleOvertime"}
+HOST_ONLY = {"setFormat", "nextGame", "newMatch", "rematch", "clearWinner", "toggleOvertime"}
 
 
 def role_player(role):
@@ -282,11 +284,11 @@ def apply(state, a):
     handler = ACTIONS.get(kind)
     if not handler:
         raise GameError("Unknown action %r." % kind)
-    if state["match"].get("final") and kind not in ("newMatch", "setName", "clearWinner"):
+    if state["match"].get("final") and kind not in ("newMatch", "rematch", "setName", "clearWinner"):
         raise GameError("The match is over - start a new match.")
-    if game_over(state) and kind not in ("newMatch", "nextGame", "setName", "clearWinner"):
+    if game_over(state) and kind not in ("newMatch", "rematch", "nextGame", "setName", "clearWinner"):
         raise GameError("The game is over - undo, clear the result, or go to the next game / a new match.")
-    if state.get("first") is None and kind not in ("setFormat", "rollOff", "chooseFirst", "setName", "newMatch"):
+    if state.get("first") is None and kind not in ("setFormat", "rollOff", "chooseFirst", "setName", "newMatch", "rematch"):
         raise GameError("Set up the game first: choose who goes first.")
     handler(state, a)
 
@@ -313,6 +315,16 @@ def a_new_match(state, a):
     _replace(state, new_game(_names(state), match))
 
 
+def a_rematch(state, a):
+    """A new match after a finished one: same format, same names, same player links."""
+    m = state["match"]
+    if not (match_over(state) or m.get("final")):
+        raise GameError("The match isn't over yet.")
+    _replace(state, new_game(_names(state), {"format": m["format"], "game": 1, "results": [],
+                                             "linkId": m.get("linkId") or m["id"]}))
+    _log(state, "Rematch (best of %d) - roll off to choose who goes first." % state["match"]["format"])
+
+
 def a_next_game(state, a):
     m = state["match"]
     if not game_over(state):
@@ -321,6 +333,7 @@ def a_next_game(state, a):
         raise GameError("The match is decided - start a new match.")
     _replace(state, new_game(_names(state), {
         "id": m["id"],   # same match: the match timer keeps running
+        "linkId": m.get("linkId") or m["id"],
         "format": m["format"], "game": m["game"] + 1, "results": m["results"] + [state["winner"] or 0]}))
 
 
@@ -515,6 +528,7 @@ def a_clear_winner(state, a):
 
 ACTIONS = {
     "newMatch": a_new_match,
+    "rematch": a_rematch,
     "nextGame": a_next_game,
     "setFormat": a_set_format,
     "rollOff": a_roll_off,

@@ -261,7 +261,9 @@ function resultBox(st) {
     const byTime = st.match.final ? ` <small>(time – decided on standing)</small>` : "";
     return `<div class="banner win">${game ? game + "<br>" : ""}
       ${mw ? `&#9733; ${GIG.esc(name(mw))} wins the match ${sc} &#9733;` : `The match is a draw ${sc}`}${byTime}
-      ${isHost() ? `<button class="wide" data-newmatch>New match</button>` : ""}</div>`;
+      ${isHost() ? `<div class="two"><button class="wide" data-rematch title="Same format, names and player links">&#8635; Rematch</button>
+        <button class="wide" data-newmatch title="New format choice and new player links">New match</button></div>`
+        : `<br><small>Waiting for the host – rematch or new match…</small>`}</div>`;
   }
   return `<div class="banner win">${game} · ${sc}
     ${isHost() ? `<button class="wide" data-nextgame>Next game &rarr;</button>` : `<br><small>Waiting for the host to start the next game…</small>`}</div>`;
@@ -344,12 +346,24 @@ $("players").addEventListener("click", e => {
   if (b.dataset.fixer) rollIn(b.dataset.fixer);
   if (b.dataset.gig) openGig(b.dataset.gig);
 });
+// Right-click (or long-press on phones) on a Gig steals it right away: the host can steal from either side,
+// a player only from the rival. On a player's own Gig the normal sheet opens instead.
+$("players").addEventListener("contextmenu", e => {
+  const b = e.target.closest("[data-gig]");
+  if (!b || !S) return;
+  e.preventDefault();
+  const d = die(b.dataset.gig);
+  if (!d) return;
+  if (isHost() || (ME && d.controller !== ME)) act({ type: "steal", die: d.id });
+  else if (ME) openGig(d.id);
+});
 $("banners").addEventListener("click", e => {
   const b = e.target.closest("[data-first]");
   if (b) act({ type: "chooseFirst", player: +b.dataset.first });
   if (e.target.closest("[data-rolloff]")) act({ type: "rollOff" });
   if (e.target.closest("[data-nextgame]")) act({ type: "nextGame" });
   if (e.target.closest("[data-newmatch]")) act({ type: "newMatch" });
+  if (e.target.closest("[data-rematch]")) act({ type: "rematch" });
   const f = e.target.closest("[data-format]");
   if (f) { e.preventDefault(); act({ type: "setFormat", format: +f.dataset.format }); }
 });
@@ -477,7 +491,8 @@ function openMenu() {
     sheet(`<h3>${host ? "Game" : "Your name"}</h3>
       ${host ? `<div class="two">${nameField(1)}${nameField(2)}</div>` : ME ? nameField(ME) : `<p>No access – ask the host for a current link.</p>`}<p></p>
       <div class="stack">
-        ${host || ME ? `<button data-names>Save ${host ? "names" : "name"}</button>` : ""}
+        ${host || ME ? `<div class="two"><button data-names>Save ${host ? "names" : "name"}</button>
+          <button data-resetnames>Reset to ${host ? "Player 1 / 2" : "Player " + ME}</button></div>` : ""}
         ${host ? `<button data-ot>${S.overtime ? "Turn overtime OFF" : "Start overtime now"}</button>` : ""}
         ${host && (S.winner || S.draw) ? `<button data-clear>Clear result (continue game)</button>` : ""}
         ${!host ? "" : confirmNew
@@ -494,6 +509,12 @@ function openMenu() {
         if (nb) nb.onclick = async () => {
           let ok = true;
           for (const p of host ? [1, 2] : [ME]) ok = await act({ type: "setName", player: p, name: el.querySelector("#n" + p).value }) && ok;
+          if (ok) closeSheet();
+        };
+        const rn = el.querySelector("[data-resetnames]");
+        if (rn) rn.onclick = async () => {   // an empty name falls back to "Player N" on the server
+          let ok = true;
+          for (const p of host ? [1, 2] : [ME]) ok = await act({ type: "setName", player: p, name: "" }) && ok;
           if (ok) closeSheet();
         };
         el.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copyText(`${location.origin}/control?key=${links[b.dataset.copy]}`, b));

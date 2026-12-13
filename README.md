@@ -52,6 +52,9 @@ These stay with the host:
 - undoing anything
 
 Every pause is logged with who pressed it. The player links change with every **New match**, so old links stop working.
+After a finished match, **Rematch** starts a new match with the same format, names and player links.
+
+Right-clicking a Gig (long-press on phones) steals it right away. The host can do this on either side; a player only on the rival's Gigs.
 The browser remembers one key per site: if you're the host and want to try a player link, open it in a private window.
 
 ## Match timer

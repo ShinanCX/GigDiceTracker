@@ -231,8 +231,14 @@ STORE = Store()
 _SECRET = (CONTROL_KEY or os.urandom(16).hex()).encode()
 
 
+def link_id(state=None):
+    """What the player links follow: kept by a rematch, new with every New match (older saves: the match id)."""
+    m = (state or STORE.state)["match"]
+    return m.get("linkId") or m["id"]
+
+
 def player_key(match_id, p):
-    """Player p's key for one match. New match -> new keys, so old player links stop working.
+    """Player p's key for one link id. New match -> new keys, so old player links stop working.
     Derived from the control key, so nothing secret is stored in the (public) game state."""
     return hmac.new(_SECRET, ("%s:player%d" % (match_id, p)).encode(), hashlib.sha256).hexdigest()[:24]
 
@@ -241,7 +247,7 @@ def role_for(key):
     """"host", "p1", "p2", or None (no access)."""
     if CONTROL_KEY and key and hmac.compare_digest(key, CONTROL_KEY):
         return "host"
-    match_id = STORE.state["match"]["id"]
+    match_id = link_id()
     for p in (1, 2):
         if key and hmac.compare_digest(key, player_key(match_id, p)):
             return "p%d" % p
@@ -282,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/links":    # player keys of the current match (host only)
             if role_for(self.headers.get("X-Control-Key", "")) != "host":
                 return self._json(403, {"error": "Only the host can see the player links."})
-            mid = STORE.state["match"]["id"]
+            mid = link_id()
             return self._json(200, {"1": player_key(mid, 1), "2": player_key(mid, 2)})
         name = PAGES.get(path) or (path[len("/static/"):] if path.startswith("/static/") else None)
         if name:
