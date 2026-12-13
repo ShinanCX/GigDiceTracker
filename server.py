@@ -11,12 +11,13 @@
 
 Environment variables:
   PORT          (default 8080)
-  HOST          (default 0.0.0.0)
+  HOST          (default 0.0.0.0; "localhost" = this PC only, IPv4 and IPv6)
   CONTROL_KEY   if set, POST /action needs header "X-Control-Key: <key>"
                 (open the control panel once as /control?key=<key>)
   STATE_FILE    where the game is saved (default ./data/state.json)
 """
 import copy
+import errno
 import hashlib
 import hmac
 import json
@@ -31,7 +32,8 @@ from urllib.parse import urlparse
 
 import game
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# Inside the Windows .exe (PyInstaller) the pages are unpacked to sys._MEIPASS.
+ROOT = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.join(ROOT, "public")
 PORT = int(os.environ.get("PORT", "8080"))
 HOST = os.environ.get("HOST", "0.0.0.0")
@@ -346,6 +348,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets a second program bind a port that is already in use (both then "run" on it).
+    allow_reuse_address = os.name != "nt"
 
     def handle_error(self, request, client_address):
         # Browsers/OBS drop connections all the time (page reloads, SSE reconnects) - not worth a traceback.
@@ -363,22 +367,44 @@ class DualStackServer(Server):
         super().server_bind()
 
 
-def make_server():
+class IPv6Server(Server):
+    address_family = socket.AF_INET6
+
+
+def make_servers():
+    """One or two listening servers. "localhost" listens on 127.0.0.1 and ::1, so the browser never
+    waits for a failed IPv6 attempt (that costs about 2 seconds per request on Windows)."""
     if HOST in ("0.0.0.0", "::", ""):
         try:
-            return DualStackServer(("::", PORT), Handler)
+            return [DualStackServer(("::", PORT), Handler)]
         except (OSError, AttributeError, ValueError):
             pass  # no IPv6 on this machine - fall back to IPv4 only
-    return Server((HOST, PORT), Handler)
+        return [Server(("0.0.0.0", PORT), Handler)]
+    if HOST == "localhost":
+        servers = [Server(("127.0.0.1", PORT), Handler)]
+        try:
+            servers.append(IPv6Server(("::1", PORT), Handler))
+        except OSError as e:
+            if e.errno in (errno.EADDRINUSE, errno.EACCES) or getattr(e, "winerror", None) in (10048, 10013):
+                # another program has [::1]:PORT - "localhost" would reach it instead of us
+                servers[0].server_close()
+                raise
+            # otherwise: no IPv6 loopback on this machine
+        except (AttributeError, ValueError):
+            pass
+        return servers
+    return [Server((HOST, PORT), Handler)]
 
 
 def main():
-    server = make_server()
-    print("Gig Dice Tracker running on http://%s:%d" % ("localhost" if HOST == "0.0.0.0" else HOST, PORT))
+    servers = make_servers()
+    print("Gig Dice Tracker running on http://%s:%d" % ("localhost" if HOST in ("0.0.0.0", "::", "") else HOST, PORT))
     print("  Overlay (OBS browser source): /overlay   Control panel: /control")
     print("  Control key: %s" % ("set" if CONTROL_KEY else "none (anyone with the URL can control)"))
+    for extra in servers[1:]:
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
     try:
-        server.serve_forever()
+        servers[0].serve_forever()
     except KeyboardInterrupt:
         pass
 

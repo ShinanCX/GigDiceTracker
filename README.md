@@ -24,6 +24,30 @@ docker run -d --name gigdice -p 8080:8080 -e CONTROL_KEY=secret -v gigdice-data:
 | `CONTROL_KEY` | *(empty)* | If set, actions need this key. Open `/control?key=<key>` once and the browser remembers it. **Set this on a public server.** |
 | `STATE_FILE` | `./data/state.json` | The game is saved here and survives restarts |
 
+## Windows .exe (for streamers without Python)
+
+Build it on a PC that has Python:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+```
+
+The script installs PyInstaller into its own venv in `%LOCALAPPDATA%\GigDiceTracker-build`, outside the project so OneDrive can't lock it. It then creates `dist\GigDiceTracker.exe`, a single file.
+Hand over only that file.
+
+Using the exe:
+- **Double-click** it. A console window shows the addresses and the control panel opens in the browser. Close the window to stop the tracker.
+- **In OBS:** add a Browser source with `http://localhost:8080/overlay` (1920×1080). Add the control panel as a custom browser dock with `http://localhost:8080/control`.
+- **Default access:** the exe only listens on this PC, so nobody else can control it. The game is saved in `%LOCALAPPDATA%\GigDiceTracker`, so the exe can sit anywhere (Downloads, Desktop, …).
+- **Options:** put these on a shortcut (Properties → Target) or use them on the command line:
+  - `--lan` lets other devices in the network connect, e.g. a phone as the control panel. The console shows the phone address.
+  - `--key SECRET` sets a control key. It is recommended with `--lan`, and it enables the player links for remote play.
+  - `--port 9000` uses another port, if 8080 is taken.
+  - `--no-browser` doesn't open the control panel on start.
+
+Windows SmartScreen or an antivirus may warn about the exe, because it is unsigned. This is common for PyInstaller builds.
+Click **More info → Run anyway**.
+
 ## Pages
 
 - `/control`: the control panel, laid out for a phone. A new match starts with choosing **Best of 1** or **Best of 3**. In a Best of 3, **Next game** appears after each game, and from game 2 on the loser of the previous game chooses who goes first, with no roll-off. The overlay shows the format, game number, score and win pips. Game 1 starts with a **d20 roll-off**: each player rolls a d20, and ties roll again. The higher roll chooses who goes first. The overlay shows both d20s rolling, then announces the choice. Nothing can be rolled in until a choice is made. Tap a fixer die to roll it in. It rolls straight away, and **Undo** takes back a wrong tap. Tap a Gig to change its value, steal it, swap it, or send it back to the fixer area. **End turn** and **Undo** are in the top bar. Names, overtime and New game are in the ⋯ menu.
