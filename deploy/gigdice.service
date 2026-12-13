@@ -1,0 +1,24 @@
+# systemd service for the Gig Dice Tracker.
+# Install: cp deploy/gigdice.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now gigdice
+[Unit]
+Description=Gig Dice Tracker (Cyberpunk TCG OBS overlay)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/gigdice/server.py
+# Only reachable from this machine - Apache forwards the public traffic to it.
+Environment=HOST=127.0.0.1 PORT=8080 STATE_FILE=/var/lib/gigdice/state.json PYTHONUNBUFFERED=1
+# CONTROL_KEY=... lives here (kept out of this file and out of git)
+EnvironmentFile=-/etc/gigdice.env
+# Runs as a throwaway unprivileged user; the saved game goes to /var/lib/gigdice
+DynamicUser=yes
+StateDirectory=gigdice
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
