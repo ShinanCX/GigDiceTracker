@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gig Dice Overlay</title>
+<!--
+  OBS browser source. URL options (combine with &):
+    ?player=1 | ?player=2   show only one player's panel (use two sources to place them freely)
+    &align=right            mirror a single panel (dice grow towards the left)
+    &fixer=0                hide the fixer-area row
+    &scale=1.25             size multiplier
+    &opacity=0.8            panel background opacity, 0 to 1 (default 0.94)
+    &bg=1                   dark backdrop instead of transparent (for previewing in a browser)
+-->
+<link rel="stylesheet" href="/static/dice.css">
+<style>
+  :root {
+    --s: 1;
+    --yellow: #fcee0a;
+    --p1: #00e5ff;
+    --p2: #ff2a6d;
+    --panel-a: 0.94;                              /* panel opacity, override with ?opacity=0.8 */
+    --panel: rgba(8, 10, 18, var(--panel-a));
+    --font: "Bahnschrift", "Rajdhani", "Arial Narrow", "Segoe UI", sans-serif;
+  }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  body.bg { background: #1b1d26; }
+  body { font-family: var(--font); color: #e8eaf0; font-size: calc(16px * var(--s)); }
+
+  .wrap { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.2em; padding: 0.8em; }
+  .wrap.single { justify-content: flex-start; }
+  .wrap.single.right { justify-content: flex-end; }
+
+  .center { display: flex; flex-direction: column; align-items: center; gap: 0.35em; padding-top: 0.3em; }
+  .badge { font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.25em 0.9em;
+           background: var(--panel); border: 1px solid #ffffff22; clip-path: polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%); }
+  .badge.ot { background: var(--yellow); color: #000; animation: blink 1.2s steps(2) infinite; }
+
+  /* Fixed width (room for 7 Gigs), so the panels never resize and the centre badge stays put. */
+  .panel { --c: var(--p1); position: relative; background: var(--panel); width: 32em; box-sizing: border-box; flex: none;
+           padding: 0.6em 0.9em 0.7em; border-left: 3px solid var(--c);
+           clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
+           transition: box-shadow .3s; }
+  .panel.p2 { --c: var(--p2); }
+  .panel.right { border-left: 0; border-right: 3px solid var(--c);
+                 clip-path: polygon(0 16px, 16px 0, 100% 0, 100% 100%, 0 100%); }
+  .panel.active::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+                         box-shadow: inset 0 0 0 1px var(--c), inset 0 0 18px var(--glow); }
+  .panel { --glow: rgba(0, 229, 255, .35); }
+  .panel.p2 { --glow: rgba(255, 42, 109, .35); }
+
+  .head { display: flex; align-items: center; gap: 0.6em; }
+  .right .head, .right .stats, .right .gigs, .right .fixer { flex-direction: row-reverse; }
+  .name { font-size: 1.35em; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--c);
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 12em; }
+  .turn { font-size: 0.72em; font-weight: 700; letter-spacing: .15em; background: var(--c); color: #000; padding: 0.15em 0.5em; }
+
+  .stats { display: flex; align-items: center; gap: 1.1em; margin: 0.35em 0 0.45em; }
+  .count { font-size: 1.9em; font-weight: 700; line-height: 1; }
+  .count small, .cred small { font-size: 0.42em; letter-spacing: .15em; color: #9aa0b4; margin-left: .3em; }
+  .cred { font-size: 1.9em; font-weight: 700; line-height: 1; color: var(--yellow); }
+  .meter { display: flex; gap: 3px; }
+  .meter i { width: 0.9em; height: 0.5em; background: #ffffff1c; transform: skewX(-20deg); }
+  .meter i.on { background: var(--c); box-shadow: 0 0 6px var(--c); }
+  .meter i.on.win { background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
+  .meter i.on.over { background: #ff1e1e; box-shadow: 0 0 8px #ff1e1e; }
+  .meter i.past { margin-left: 0.45em; }        /* small gap marks the win line after segment 7 */
+
+  .gigs { display: flex; gap: 0.35em; min-height: calc(4.6em); align-items: flex-end; }
+  .empty { color: #6b7086; font-size: .85em; letter-spacing: .1em; align-self: center; }
+  /* Up to 7 dice at full size; with more (possible mid-turn) they shrink to fit instead of widening the panel. */
+  .gd { position: relative; flex: none; text-align: center;
+        width: min(4em, calc((30.2em - (var(--n, 1) - 1) * 0.35em) / var(--n, 1))); }
+  .gd .die { width: 100%; height: auto; aspect-ratio: 1; display: block; }
+  .gd .lbl { font-size: .7em; color: #9aa0b4; letter-spacing: .05em; height: 1.2em; }
+  .gd .stolen { position: absolute; top: -0.2em; right: -0.1em; font-size: .6em; font-weight: 700; padding: 0 .3em;
+                background: var(--oc); color: #000; }
+  .gd.paired .lbl { color: var(--yellow); }
+  .gd.paired .lbl::before { content: "\25C6 "; }
+
+  .fixer { display: flex; align-items: center; gap: 0.4em; margin-top: 0.35em; padding-top: 0.35em; border-top: 1px dashed #ffffff1f; }
+  .fixer .tag { font-size: .65em; letter-spacing: .18em; color: #6b7086; margin: 0 .4em; }
+  .fixer .die { width: 2.7em; height: 2.7em; opacity: .7; display: block; }
+  .hide-fixer .fixer { display: none; }
+
+  .winner { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 5; text-align: center;
+            background: var(--yellow); color: #000; padding: 0.6em 2.4em; font-weight: 800; font-size: 2.2em;
+            letter-spacing: .1em; text-transform: uppercase; clip-path: polygon(18px 0,100% 0,calc(100% - 18px) 100%,0 100%);
+            animation: pop .5s cubic-bezier(.2,1.6,.5,1); }
+  .winner small { display: block; font-size: .4em; letter-spacing: .4em; }
+  .first { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 4; display: none;
+           text-align: center; background: var(--panel); border: 2px solid var(--c, var(--yellow)); padding: .5em 2.2em;
+           clip-path: polygon(18px 0,100% 0,calc(100% - 18px) 100%,0 100%); }
+  .first.show { display: block; }
+  .first.c1 { --c: var(--p1); } .first.c2 { --c: var(--p2); }
+  .first small { display: block; font-size: .8em; letter-spacing: .4em; color: var(--yellow); text-transform: uppercase; }
+  .first .who { display: block; font-size: 2.4em; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--c); }
+  .first.spin small { visibility: hidden; }
+  .first.land { animation: pop .45s cubic-bezier(.2,1.6,.5,1); box-shadow: 0 0 30px var(--c); }
+  .offline { position: fixed; bottom: 4px; right: 6px; font-size: 11px; color: #ff2a6d; display: none; }
+  .offline.show { display: block; }
+
+  @keyframes blink { 50% { opacity: .55; } }
+  @keyframes pop { from { transform: translate(-50%,-50%) scale(.3); opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="first" id="first"><small>Goes first</small><span class="who"></span></div>
+<div class="offline" id="offline">reconnecting…</div>
+<script src="/static/common.js"></script>
+<script>
+const P = GIG.params;
+const only = P.get("player");
+const alignRight = P.get("align") === "right";
+document.documentElement.style.setProperty("--s", P.get("scale") || 1);
+if (P.get("opacity")) document.documentElement.style.setProperty("--panel-a", P.get("opacity"));
+if (P.get("bg") === "1") document.body.classList.add("bg");
+if (P.get("fixer") === "0") document.body.classList.add("hide-fixer");
+
+let lastEvent = null;
+
+function panel(st, p, right, anim) {
+  const g = GIG.gigs(st, p), fx = GIG.fixer(st, p), cred = GIG.cred(st, p), pairs = GIG.pairedIds(st, p);
+  // 7 segments up to the win line (blue, all yellow at 7+), then one red segment per Gig beyond 7.
+  const meter = Array.from({ length: Math.max(GIG.WIN, g.length) }, (_, i) => {
+    const cls = i >= GIG.WIN ? "on over" : i < g.length ? (g.length >= GIG.WIN ? "on win" : "on") : "";
+    return `<i class="${cls} ${i === GIG.WIN ? "past" : ""}"></i>`;
+  }).join("");
+  const dice = g.map(d => {
+    const own = `var(--p${d.owner})`;
+    const cls = ["gd", `own${d.owner}`, pairs.has(d.id) ? "paired" : "", anim[d.id] || ""].join(" ");
+    return `<div class="${cls}" data-id="${d.id}" style="--oc:${own}">
+      ${GIG.dieSVG(d.sides, d.value)}
+      ${d.owner !== p ? `<span class="stolen">P${d.owner}</span>` : ""}
+      <div class="lbl">d${d.sides}</div></div>`;
+  }).join("") || `<span class="empty">NO GIGS</span>`;
+  const fixer = fx.length
+    ? `<span class="tag">FIXER</span>` + fx.map(d => `<span class="own${p}">${GIG.dieSVG(d.sides, null)}</span>`).join("")
+    : `<span class="tag">FIXER EMPTY</span>`;
+  return `<div class="panel p${p} ${right ? "right" : ""} ${st.active === p && !st.winner ? "active" : ""}">
+    <div class="head"><span class="name">${GIG.esc(st.players[p].name)}</span>
+      ${st.active === p && !st.winner ? `<span class="turn">TURN</span>` : ""}</div>
+    <div class="stats">
+      <span class="count">${g.length}<small>/ ${GIG.WIN} GIGS</small></span>
+      <span class="cred">&#9733; ${cred === null ? "&ndash;" : cred}<small>CRED</small></span>
+      <span class="meter">${meter}</span>
+    </div>
+    <div class="gigs" style="--n:${g.length}">${dice}</div>
+    <div class="fixer">${fixer}</div>
+  </div>`;
+}
+
+function render(payload) {
+  const st = payload.state;
+  const ev = st.event;
+  const anim = {};
+  if (lastEvent !== null && ev.n !== lastEvent && ev.type === "first") announceFirst(st);
+  if (ev.type === "newGame" || ev.type === "undo") hideFirst();
+  if (lastEvent !== null && ev.n !== lastEvent) {
+    const cls = { roll: "a-roll", value: "a-value", steal: "a-steal", swap: "a-steal" }[ev.type];
+    if (cls) ev.dice.forEach(id => (anim[id] = cls));
+  }
+  lastEvent = ev.n;
+
+  let html;
+  if (only === "1" || only === "2") {
+    html = `<div class="wrap single ${alignRight ? "right" : ""}">${panel(st, +only, alignRight, anim)}</div>`;
+  } else {
+    html = `<div class="wrap">${panel(st, 1, false, anim)}
+      <div class="center"><span class="badge">${st.first == null ? "New game" : "Turn " + st.turn}</span>${st.overtime ? `<span class="badge ot">Overtime</span>` : ""}</div>
+      ${panel(st, 2, true, anim)}</div>`;
+  }
+  if (st.winner) html += `<div class="winner"><small>Night City Legend</small>${GIG.esc(st.players[st.winner].name)}</div>`;
+  document.getElementById("app").innerHTML = html;
+
+  // Rolling numbers on freshly rolled dice
+  Object.entries(anim).filter(([, c]) => c === "a-roll").forEach(([id]) => {
+    const d = st.dice.find(x => x.id === id);
+    const t = document.querySelector(`[data-id="${id}"] .die-val`);
+    if (!t) return;
+    let n = 0;
+    const iv = setInterval(() => {
+      if (++n > 12) { clearInterval(iv); t.textContent = d.value; return; }
+      t.textContent = 1 + Math.floor(Math.random() * d.sides);
+    }, 55);
+  });
+}
+
+// "X goes first" announcement; a random pick flickers between both names before landing.
+let firstTimers = [];
+function hideFirst() {
+  firstTimers.forEach(clearTimeout); firstTimers = [];
+  document.getElementById("first").className = "first";
+}
+function announceFirst(st) {
+  hideFirst();
+  const el = document.getElementById("first");
+  const nameEl = el.querySelector(".who");
+  const show = (p, cls) => {
+    nameEl.textContent = st.players[p].name;
+    el.className = `first show c${p} ${cls || ""}`;
+  };
+  let delay = 0;
+  if (st.firstRandom) {
+    // decelerating flicker, ending on the chosen player
+    const steps = 14;
+    for (let i = 0; i < steps; i++) {
+      const p = ((steps - i) % 2 === 0) ? st.first : 3 - st.first;
+      firstTimers.push(setTimeout(() => show(p, "spin"), delay));
+      delay += 60 + i * i * 2.2;
+    }
+  }
+  firstTimers.push(setTimeout(() => show(st.first, "land"), delay));
+  firstTimers.push(setTimeout(hideFirst, delay + 3500));
+}
+
+GIG.connect(render, ok => document.getElementById("offline").classList.toggle("show", !ok));
+</script>
+</body>
+</html>

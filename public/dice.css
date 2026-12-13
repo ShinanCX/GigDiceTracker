@@ -1,0 +1,30 @@
+/* Die look, shared by overlay and control panel. Colour comes from the die's original owner. */
+.die { overflow: visible; }
+.die .die-body { fill: #10131f; stroke: var(--dc, #00e5ff); stroke-width: 5; stroke-linejoin: round; }
+.die .die-facet { fill: none; stroke: var(--dc, #00e5ff); stroke-width: 2; opacity: .35; stroke-linejoin: round; }
+.die .die-val { fill: #fff; font-family: "Bahnschrift", "Rajdhani", "Arial Narrow", sans-serif; font-weight: 700; }
+.own1 { --dc: #00e5ff; }
+.own2 { --dc: #ff2a6d; }
+.die { filter: drop-shadow(0 0 4px var(--dc, #00e5ff)); }
+
+/* event animations */
+.a-roll .die  { animation: dice-roll .7s cubic-bezier(.3,1.4,.6,1); }
+.a-value .die { animation: dice-pulse .6s ease-out; }
+.a-steal .die { animation: dice-steal .8s ease-out; }
+
+@keyframes dice-roll {
+  0%   { transform: translateY(-40%) rotate(-200deg) scale(.4); opacity: 0; }
+  60%  { transform: translateY(4%) rotate(15deg) scale(1.08); opacity: 1; }
+  100% { transform: none; }
+}
+@keyframes dice-pulse {
+  0% { transform: scale(1.35); filter: drop-shadow(0 0 14px #fcee0a); }
+  100% { transform: none; }
+}
+@keyframes dice-steal {
+  0%   { transform: translateX(-30%) skewX(-25deg); opacity: 0; filter: drop-shadow(0 0 16px #fcee0a) hue-rotate(90deg); }
+  20%  { transform: translateX(8%) skewX(15deg); opacity: 1; }
+  35%  { transform: translateX(-4%); opacity: .4; }
+  50%  { transform: none; opacity: 1; }
+  100% { transform: none; }
+}
