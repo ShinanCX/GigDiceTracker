@@ -43,7 +43,13 @@
   .pick .fmt small { margin-top: .2rem; font-size: .8rem; font-weight: 400; }
   .untimed { display: flex; align-items: center; justify-content: center; gap: .5rem; margin-top: .9rem; cursor: pointer; }
   .untimed input { width: 1.2rem; height: 1.2rem; accent-color: var(--yellow); }
-  .fmt-tag.stage2 { margin-top: .9rem; }
+  .switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; margin: 0 0 .7rem; padding: 4px;
+            background: #0f1220; border: 1px solid var(--line); border-radius: 999px; }
+  .switch i { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px;
+              background: var(--yellow); transition: transform .18s ease; }
+  .switch.knockout i { transform: translateX(100%); }
+  .switch button { position: relative; padding: .6rem .5rem; border: 0; background: none; color: var(--muted); font-weight: 700; }
+  .switch.swiss [data-pickstage="swiss"], .switch.knockout [data-pickstage="knockout"] { color: #000; }
   .fmt-tag a { color: var(--yellow); }
   .banner.win .wide { display: block; width: 100%; margin-top: .6rem; background: #000; color: var(--yellow);
                       border-color: #000; font-weight: 700; }
@@ -212,8 +218,11 @@ const fmtLabel = st => st.match.format ? `${GIG.knockout(st) ? "Knockout" : "Swi
 let changeFormat = false;   // host tapped "change": show the format buttons again
 let untimed = null;         // "Untimed" tick box while choosing; null = as in the current match
 const isUntimed = () => untimed ?? !!S.match.untimed;
-const fmtBtn = (stage, format, min) =>
-  `<button class="fmt" data-format="${format}" data-stage="${stage}">Best of ${format}<small>${isUntimed() ? "untimed" : min + " min"}</small></button>`;
+let pickStage = null;       // Swiss/Knockout switch while choosing; null = as in the current match
+const stageNow = () => pickStage ?? (S.match.stage || "swiss");
+const MINUTES = { swiss: { 1: 30, 3: 50 }, knockout: { 1: 55, 3: 75 } };   // must match MATCH_SECONDS in server.py
+const fmtBtn = format =>
+  `<button class="fmt" data-format="${format}">Best of ${format}<small>${isUntimed() ? "untimed" : MINUTES[stageNow()][format] + " min"}</small></button>`;
 const waiting = txt => `<p class="muted wait">&#8987; ${txt}</p>`;
 function chooseButtons(st, who) {
   const o = 3 - who;
@@ -231,11 +240,11 @@ function setupBox(st) {
       <small>You can set your name via &#8943; meanwhile.</small></div>`;
     return `<div class="pick"><b>New match</b>
       <p class="muted">What are you playing?</p>
-      <span class="fmt-tag">Swiss</span>
-      <div class="two">${fmtBtn("swiss", 1, 30)}${fmtBtn("swiss", 3, 50)}</div>
-      <span class="fmt-tag stage2">Knockout (no draws)</span>
-      <div class="two">${fmtBtn("knockout", 1, 55)}${fmtBtn("knockout", 3, 75)}</div>
-      <label class="untimed"><input type="checkbox" id="untimed" ${isUntimed() ? "checked" : ""}> Untimed – no match clock (e.g. finals)</label>
+      <div class="switch ${stageNow()}" role="radiogroup" aria-label="Stage"><i></i>
+        ${["swiss", "knockout"].map(x => `<button role="radio" aria-checked="${stageNow() === x}" data-pickstage="${x}">${x === "swiss" ? "Swiss" : "Knockout"}</button>`).join("")}
+      </div>
+      <div class="two">${fmtBtn(1)}${fmtBtn(3)}</div>
+      <label class="untimed"><input type="checkbox" id="untimed" ${isUntimed() ? "checked" : ""}> Untimed – no match clock</label>
       <small>Set player names first via &#8943; if you like. Player links for remote play are in &#8943; too.</small></div>`;
   }
   if (m.game > 1) {
@@ -388,8 +397,15 @@ $("banners").addEventListener("click", e => {
   if (e.target.closest("[data-rematch]")) act({ type: "rematch" });
   const f = e.target.closest("[data-format]");
   if (f) { 
-    act({ type: "setFormat", format: +f.dataset.format, stage: f.dataset.stage, untimed: isUntimed() });
-    changeFormat = false; untimed = null;
+    act({ type: "setFormat", format: +f.dataset.format, stage: stageNow(), untimed: isUntimed() });
+    changeFormat = false; untimed = null; pickStage = null;
+  }
+  const ps = e.target.closest("[data-pickstage]");
+  if (ps && ps.dataset.pickstage !== stageNow()) {
+    pickStage = ps.dataset.pickstage;
+    // move the knob first so it slides, then redraw (minutes on the buttons)
+    ps.parentElement.className = "switch " + pickStage;
+    setTimeout(render, 180);
   }
   if (e.target.closest("[data-changeformat]")) { e.preventDefault(); changeFormat = true; render(); }
 });
