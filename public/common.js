@@ -94,16 +94,21 @@ const GIG = (() => {
     const s = Math.ceil(sec), m = Math.floor(s / 60);
     return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   }
+  function knockout(state) { return state.match.stage === "knockout"; }
+  /** knockout game 1: no roll-off, the higher seed chooses (the host enters it) */
+  function seedChooses(state) { return knockout(state) && state.match.game === 1; }
   /** Text for the match-end procedure, e.g. "Extra turn 2/3", or null */
   function endProcLabel(state) {
     const tu = state.timeUp;
     if (!tu || !tu.turn || gameOver(state)) return null;
+    if (tu.sudden) return "More Gigs wins";   // knockout, after the 3 extra turns
     const k = state.turn - tu.turn;
     return k <= 0 ? `Finish turn ${tu.turn}` : `Extra turn ${k}/3`;
   }
   function chooser(state) {
     const r = state.match.results;
     if (state.match.game > 1 && r.length) return 3 - r[r.length - 1];
+    if (seedChooses(state)) return null;
     return state.rollOff ? state.rollOff.winner : null;
   }
 
@@ -129,5 +134,5 @@ const GIG = (() => {
   const params = new URLSearchParams(location.search);
 
   return { WIN, dieSVG, gigs, fixer, cred, pairedIds, score, winsNeeded, gameOver, matchOver, matchWinner, chooser,
-           setTimer, timerInfo, sideboardLeft, clock, endProcLabel, esc, connect, params };
+           setTimer, timerInfo, sideboardLeft, clock, knockout, seedChooses, endProcLabel, esc, connect, params };
 })();

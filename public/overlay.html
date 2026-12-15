@@ -248,7 +248,7 @@ function render(payload) {
         <span class="clk" id="clk"></span>
         <span class="badge sbb" id="sbb" style="display:none"></span>
         <span class="badge">${st.first == null ? (st.match.game > 1 ? "Game " + st.match.game : "New match") : "Turn " + st.turn}</span>
-        ${st.match.format ? `<span class="badge sub">Bo${st.match.format}${st.match.format === 3 ? ` · Game ${st.match.game} · ${GIG.score(st, 1)}–${GIG.score(st, 2)}` : ""}</span>` : ""}
+        ${st.match.format ? `<span class="badge sub">${GIG.knockout(st) ? "Knockout · " : ""}Bo${st.match.format}${st.match.format === 3 ? ` · Game ${st.match.game} · ${GIG.score(st, 1)}–${GIG.score(st, 2)}` : ""}</span>` : ""}
         ${GIG.endProcLabel(st) ? `<span class="badge ot">Time · ${GIG.endProcLabel(st)}</span>` : ""}
         ${st.overtime && !GIG.gameOver(st) ? `<span class="badge ot">Overtime</span>` : ""}</div>`;
   // result banner

@@ -43,7 +43,9 @@ HISTORY_LIMIT = 200
 PAGES = {"/": "index.html", "/overlay": "overlay.html", "/control": "control.html"}
 
 
-MATCH_SECONDS = {1: 30 * 60, 3: 50 * 60}   # best of 1: 30 min, best of 3: 50 min for the whole match
+# Time for the whole match by stage and format (Tournament Rules 3.4.5)
+MATCH_SECONDS = {("swiss", 1): 30 * 60, ("swiss", 3): 50 * 60,
+                 ("knockout", 1): 55 * 60, ("knockout", 3): 75 * 60}
 SIDEBOARD_SECONDS = 3 * 60                  # sideboarding: Bo1 before the match, Bo3 between games
 
 
@@ -109,8 +111,8 @@ class Store:
         m, t = self.state["match"], self.timer
         if t["matchId"] != m["id"] or (m["game"] == 1 and self.state["first"] is None and not m.get("final")):
             self.timer = t = new_timer(m["id"])   # new match, or back in game-1 setup: clock not started
-        if not t["started"] and self.state["first"] is not None and m["format"]:
-            t.update(duration=MATCH_SECONDS[m["format"]], started=True, running=True, runningSince=time.time())
+        if not t["started"] and self.state["first"] is not None and m["format"] and not m.get("untimed"):
+            t.update(duration=MATCH_SECONDS[(m.get("stage", "swiss"), m["format"])], started=True, running=True, runningSince=time.time())
         if t["expired"] and not self.state.get("timeUp") and not game.match_over(self.state):
             game.time_up(self.state)   # e.g. an undo went back to before time was called
         if game.match_over(self.state):
@@ -156,6 +158,8 @@ class Store:
 
     def _toggle_pause(self, role="host"):
         t = self.timer
+        if self.state["match"].get("untimed"):
+            raise game.GameError("This match is untimed.")
         if not t["started"]:
             raise game.GameError("The match timer starts when game 1 begins.")
         if t["expired"] or game.match_over(self.state):

@@ -40,6 +40,10 @@
   .pick .fmt { padding: 1.1rem .5rem; font-size: 1.1rem; font-weight: 700; border-color: var(--yellow); }
   .fmt-tag { display: inline-block; font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
              margin-bottom: .5rem; }
+  .pick .fmt small { margin-top: .2rem; font-size: .8rem; font-weight: 400; }
+  .untimed { display: flex; align-items: center; justify-content: center; gap: .5rem; margin-top: .9rem; cursor: pointer; }
+  .untimed input { width: 1.2rem; height: 1.2rem; accent-color: var(--yellow); }
+  .fmt-tag.stage2 { margin-top: .9rem; }
   .fmt-tag a { color: var(--yellow); }
   .banner.win .wide { display: block; width: 100%; margin-top: .6rem; background: #000; color: var(--yellow);
                       border-color: #000; font-weight: 700; }
@@ -204,7 +208,12 @@ const name = p => S.players[p].name;
 
 // ---------------------------------------------------------------- setup
 // Game 1: choose format -> d20 roll-off -> winner chooses. Later games: loser of the last game chooses.
-const fmtLabel = st => st.match.format ? `Best of ${st.match.format}` : "";
+const fmtLabel = st => st.match.format ? `${GIG.knockout(st) ? "Knockout" : "Swiss"} · Best of ${st.match.format}${st.match.untimed ? " · Untimed" : ""}` : "";
+let changeFormat = false;   // host tapped "change": show the format buttons again
+let untimed = null;         // "Untimed" tick box while choosing; null = as in the current match
+const isUntimed = () => untimed ?? !!S.match.untimed;
+const fmtBtn = (stage, format, min) =>
+  `<button class="fmt" data-format="${format}" data-stage="${stage}">Best of ${format}<small>${isUntimed() ? "untimed" : min + " min"}</small></button>`;
 const waiting = txt => `<p class="muted wait">&#8987; ${txt}</p>`;
 function chooseButtons(st, who) {
   const o = 3 - who;
@@ -217,25 +226,35 @@ function chooseButtons(st, who) {
 }
 function setupBox(st) {
   const m = st.match;
-  if (!m.format) {
+  if (!m.format || (changeFormat && isHost() && m.game === 1 && !st.rollOff)) {
     if (!isHost()) return `<div class="pick"><b>New match</b>${waiting("Waiting for the host to choose best of 1 or best of 3…")}
       <small>You can set your name via &#8943; meanwhile.</small></div>`;
     return `<div class="pick"><b>New match</b>
       <p class="muted">What are you playing?</p>
-      <div class="two"><button class="fmt" data-format="1">Best of 1</button><button class="fmt" data-format="3">Best of 3</button></div>
+      <span class="fmt-tag">Swiss</span>
+      <div class="two">${fmtBtn("swiss", 1, 30)}${fmtBtn("swiss", 3, 50)}</div>
+      <span class="fmt-tag stage2">Knockout (no draws)</span>
+      <div class="two">${fmtBtn("knockout", 1, 55)}${fmtBtn("knockout", 3, 75)}</div>
+      <label class="untimed"><input type="checkbox" id="untimed" ${isUntimed() ? "checked" : ""}> Untimed – no match clock (e.g. finals)</label>
       <small>Set player names first via &#8943; if you like. Player links for remote play are in &#8943; too.</small></div>`;
   }
   if (m.game > 1) {
     const who = GIG.chooser(st);
     return `<div class="pick"><span class="fmt-tag">${fmtLabel(st)} · Game ${m.game} · ${GIG.score(st, 1)}–${GIG.score(st, 2)}</span>
-      <b>${GIG.esc(name(who))} lost the last game</b>${chooseButtons(st, who)}</div>`;
+      <b>${GIG.esc(name(who))} lost the last game</b>${chooseButtons(st, who)}
+      ${st.timeUp ? `<small>Time is up: turn 1 is the current turn, then 3 more turns. After that, more Gigs wins.</small>` : ""}</div>`;
   }
   const ro = st.rollOff;
   const d20 = p => `<div class="ro-die own${p} ${ro && ro.winner === p ? "won" : ""}">
       ${GIG.dieSVG(20, ro ? ro[p] : "?")}<span>${GIG.esc(name(p))}</span></div>`;
-  const tag = `<span class="fmt-tag">${fmtLabel(st)} · Game 1${!ro && isHost() ? ` · <a href="#" data-format="${m.format === 3 ? 1 : 3}">switch to Bo${m.format === 3 ? 1 : 3}</a>` : ""}</span>`;
+  const tag = `<span class="fmt-tag">${fmtLabel(st)} · Game 1${!ro && isHost() ? ` · <a href="#" data-changeformat>change</a>` : ""}</span>`;
   let body;
-  if (!ro) {
+  if (GIG.seedChooses(st)) {
+    body = `<b>Who goes first?</b>` + (isHost() ? `
+      <p class="muted">The higher seed chooses. Enter their choice:</p>
+      <div class="two">${[1, 2].map(p => `<button class="p${p}b" data-first="${p}">${GIG.esc(name(p))}</button>`).join("")}</div>` :
+      waiting("The higher seed chooses – tell the host, who enters it."));
+  } else if (!ro) {
     body = `<b>Roll-off</b>
       <div class="ro">${d20(1)}<em>vs</em>${d20(2)}</div>
       <button class="primary wide" data-rolloff>&#127922; Roll a d20 for both players</button>
@@ -265,7 +284,7 @@ function resultBox(st) {
         <button class="wide" data-newmatch title="New format choice and new player links">New match</button></div>`
         : `<br><small>Waiting for the host – rematch or new match…</small>`}</div>`;
   }
-  return `<div class="banner win">${game} · ${sc}
+  return `<div class="banner win">${game} · ${sc}${st.timeUp ? `<br><small>Time is up, but a knockout match needs a winner – play the deciding game</small>` : ""}
     ${isHost() ? `<button class="wide" data-nextgame>Next game &rarr;</button>` : `<br><small>Waiting for the host to start the next game…</small>`}</div>`;
 }
 
@@ -275,13 +294,14 @@ function render() {
   const setup = st.first == null;
   const over = GIG.gameOver(st), mOver = GIG.matchOver(st);
   const playing = !setup && !over && !mOver;
-  const mtag = st.match.format ? ` · Bo${st.match.format} G${st.match.game}` : "";
+  const mtag = st.match.format ? ` · ${GIG.knockout(st) ? "KO " : ""}Bo${st.match.format} G${st.match.game}` : "";
   $("turnInfo").textContent = (mOver ? "Match over" : setup ? (st.match.game > 1 ? `Game ${st.match.game}` : "New match") :
     st.winner ? `${name(st.winner)} won` : st.draw ? "Draw" : `Turn ${st.turn} · ${name(st.active)}`) + mtag;
   // must match game.must_roll(): the active player has to roll in a Gig before ending the turn
   const mustRoll = playing && !st.rolledThisTurn && GIG.fixer(st, st.active).length > 0;
   $("subInfo").textContent = mOver ? "Start a new match from the result box" :
     setup ? (!st.match.format ? "Choose best of 1 or best of 3" :
+      GIG.seedChooses(st) ? "The higher seed chooses who goes first" :
       GIG.chooser(st) ? `${name(GIG.chooser(st))} chooses who goes first` : "Roll off: d20 each, higher roll chooses") :
     over ? "Continue with the next game" :
     mustRoll ? "Roll in a Gig from the fixer to end the turn" :
@@ -302,7 +322,9 @@ function render() {
   $("banners").innerHTML =
     (setup && !mOver ? setupBox(st) : "") +
     (over || mOver ? resultBox(st) : "") +
-    (ep ? `<div class="banner ot">TIME · ${ep}<br><small>After turn ${st.timeUp.lastTurn}: 7+ Gigs wins, otherwise a draw</small></div>` : "") +
+    (ep ? `<div class="banner ot">TIME · ${ep}<br><small>${
+      st.timeUp.sudden ? "The first player with more Gigs than the rival wins immediately" :
+      `After turn ${st.timeUp.lastTurn}: 7+ Gigs wins, otherwise ${GIG.knockout(st) ? "play on until one player has more Gigs" : "a draw"}`}</small></div>` : "") +
     (st.overtime && playing ? `<div class="banner ot">OVERTIME – 7 Gigs wins immediately</div>` : "");
 
   $("players").innerHTML = [1, 2].map(p => {
@@ -365,7 +387,14 @@ $("banners").addEventListener("click", e => {
   if (e.target.closest("[data-newmatch]")) act({ type: "newMatch" });
   if (e.target.closest("[data-rematch]")) act({ type: "rematch" });
   const f = e.target.closest("[data-format]");
-  if (f) { e.preventDefault(); act({ type: "setFormat", format: +f.dataset.format }); }
+  if (f) { 
+    act({ type: "setFormat", format: +f.dataset.format, stage: f.dataset.stage, untimed: isUntimed() });
+    changeFormat = false; untimed = null;
+  }
+  if (e.target.closest("[data-changeformat]")) { e.preventDefault(); changeFormat = true; render(); }
+});
+$("banners").addEventListener("change", e => {
+  if (e.target.id === "untimed") { untimed = e.target.checked; render(); }
 });
 // ---------------------------------------------------------------- match clock
 function tickClock() {
@@ -385,7 +414,7 @@ function tickClock() {
   const out = t.expired || t.remaining <= 0;
   $("clockTime").textContent = GIG.clock(t.remaining);
   $("clockInfo").textContent = out ? (S && GIG.endProcLabel(S) ? `TIME · ${GIG.endProcLabel(S)}` : "TIME") :
-    !t.running ? (S && GIG.matchOver(S) ? "Match over" : "PAUSED") : `Bo${S ? S.match.format : ""} match time`;
+    !t.running ? (S && GIG.matchOver(S) ? "Match over" : "PAUSED") : `${S && GIG.knockout(S) ? "Knockout " : ""}Bo${S ? S.match.format : ""} match time`;
   el.className = "clock" + (out ? " out" : !t.running ? " paused" : t.remaining <= 300 ? " low" : "");
   const pb = $("pauseBtn");
   pb.disabled = out || (S && GIG.matchOver(S));

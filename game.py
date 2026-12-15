@@ -16,6 +16,7 @@ class GameError(Exception):
 
 
 FORMATS = (1, 3)   # best of 1 / best of 3
+STAGES = ("swiss", "knockout")   # tournament stage: match time and round-end procedure differ (Tournament Rules 3.4.5)
 
 
 def new_game(names=None, match=None):
@@ -23,6 +24,8 @@ def new_game(names=None, match=None):
 
     `match` carries over between the games of a match:
       format   1 | 3 | None (not chosen yet)
+      stage    "swiss" (a match can be a draw) | "knockout" (single elimination: there is always a winner)
+      untimed  True = no match clock, so no round-end procedure either (e.g. finals at regionals)
       game     number of the current game in the match (1, 2, 3)
       results  winners of the finished earlier games, e.g. [2, 1]
     """
@@ -30,6 +33,8 @@ def new_game(names=None, match=None):
     match = match or {"format": None, "game": 1, "results": []}
     match.setdefault("id", "%x" % random.getrandbits(48))   # identifies the match (the server's timer follows it)
     match.setdefault("linkId", "%x" % random.getrandbits(48))  # player links follow it (kept by a rematch)
+    match.setdefault("stage", "swiss")
+    match.setdefault("untimed", False)
     match.setdefault("final", False)                         # match ended by time: decided on standing
     dice = []
     for p in (1, 2):
@@ -59,7 +64,9 @@ def new_game(names=None, match=None):
         "emptyStreak": 0,            # consecutive such turns (rule 1.11.1)
         "winner": None,              # 1 | 2 | None
         "draw": False,               # game ended in a draw (match-end procedure)
-        "timeUp": None,              # match time elapsed: {"turn": T, "lastTurn": T+3} (turn None = between games)
+        # match time elapsed: {"turn": T, "lastTurn": T+3}; turn None = time ran out between games.
+        # Knockout only: "pending" = the next game starts in the procedure, "sudden" = more Gigs wins at once
+        "timeUp": None,
         "counter": 0,
         "event": {"n": 0, "type": "newGame", "dice": []},
         "log": [],
@@ -74,6 +81,21 @@ def new_game(names=None, match=None):
 
 
 # ---------------------------------------------------------------- match helpers
+
+def knockout(state):
+    return state["match"].get("stage") == "knockout"
+
+
+def format_label(state):
+    m = state["match"]
+    return "%s, best of %d%s" % ("knockout" if knockout(state) else "Swiss", m["format"],
+                                 ", untimed" if m.get("untimed") else "")
+
+
+def seed_chooses(state):
+    """Knockout game 1: no roll-off. The higher seed chooses who goes first and the host enters it."""
+    return knockout(state) and state["match"]["game"] == 1
+
 
 def wins_needed(state):
     return 2 if state["match"]["format"] == 3 else 1
@@ -105,25 +127,39 @@ def match_winner(state):
 
 def time_up(state):
     """Match time elapsed (called by the server's clock). Starts the match-end procedure:
-    finish the current turn, then 3 more turns; 7+ Gigs at the end of the last one wins, otherwise a draw.
-    Between games (or after the game just ended) the match ends right away on the current standing."""
+    finish the current turn, then 3 more turns; 7+ Gigs at the end of the last one wins. Otherwise it's a draw
+    in Swiss, while a knockout game goes on until one player has more Gigs.
+    Between games (or after the game just ended) the match ends right away on the current standing - except in a
+    knockout match that stands equal: the next game is played, starting in the procedure."""
     if state.get("timeUp"):
         return
-    if game_over(state) or state.get("first") is None:
+    if _needs_decider(state) and (game_over(state) or state.get("first") is None):
+        state["timeUp"] = {"turn": None, "lastTurn": None, "pending": True}
+        _log(state, "TIME! The match stands equal - the next game starts in the round-end procedure.")
+    elif game_over(state) or state.get("first") is None:
         state["timeUp"] = {"turn": None, "lastTurn": None}
         state["match"]["final"] = True
         _log(state, "TIME! The match ends on the current standing.")
         _log_match_result(state)
     else:
-        t = state["turn"]
-        state["timeUp"] = {"turn": t, "lastTurn": t + 3}
-        _log(state, "TIME! Finish turn %d, then 3 more turns (until turn %d)." % (t, t + 3))
+        _start_round_end(state)
     _event(state, "timeUp", [])
+
+
+def _start_round_end(state):
+    t = state["turn"]   # "turn 0" of the procedure
+    state["timeUp"] = {"turn": t, "lastTurn": t + 3}
+    _log(state, "TIME! Finish turn %d, then 3 more turns (until turn %d)." % (t, t + 3))
+
+
+def _needs_decider(state):
+    """A knockout match can't end while both players have won the same number of games."""
+    return knockout(state) and score(state, 1) == score(state, 2)
 
 
 def _end_game(state):
     """Bookkeeping once a game ends (win or draw)."""
-    if state.get("timeUp"):
+    if state.get("timeUp") and not _needs_decider(state):
         state["match"]["final"] = True   # no time left for another game
     if match_over(state):
         _log_match_result(state)
@@ -137,10 +173,13 @@ def _log_match_result(state):
 
 
 def chooser(state):
-    """Who decides the first player: game 1 -> roll-off winner, later games -> loser of the previous game."""
+    """Who decides the first player: game 1 -> roll-off winner, later games -> loser of the previous game.
+    None in knockout game 1: the tracker doesn't know the seeds (see seed_chooses)."""
     results = state["match"]["results"]
     if state["match"]["game"] > 1 and results:
         return 3 - results[-1]
+    if seed_chooses(state):
+        return None
     ro = state.get("rollOff") or {}
     return ro.get("winner")
 
@@ -221,6 +260,10 @@ def _check_win(state, turn_start=False):
                 state["winner"] = p
     elif turn_start and len(gigs(state, state["active"])) >= WIN_GIGS:  # rule 1.10
         state["winner"] = state["active"]
+    if not state["winner"] and (state.get("timeUp") or {}).get("sudden"):  # knockout after the last extra turn
+        n1, n2 = len(gigs(state, 1)), len(gigs(state, 2))
+        if n1 != n2:
+            state["winner"] = 1 if n1 > n2 else 2
     if state["winner"]:
         w = state["winner"]
         _log(state, "%s WINS game %d with %d Gigs! (%d-%d)" % (
@@ -268,6 +311,8 @@ def check_permission(state, a, role):
         if any(_die(state, i)["controller"] == p for i in ids):
             raise GameError("Steals are made by the attacker - tap your rival's Gig to steal it.")
     elif kind == "chooseFirst":
+        if seed_chooses(state):
+            raise GameError("The higher seed chooses who goes first - tell the host, who enters it.")
         who = chooser(state)
         if who and who != p:
             raise GameError("%s chooses who goes first." % _name(state, who))
@@ -304,6 +349,13 @@ def _names(state):
     return {k: v["name"] for k, v in state["players"].items()}
 
 
+def _stage(a, default):
+    stage = a.get("stage") or default
+    if stage not in STAGES:
+        raise GameError("Stage must be Swiss or knockout.")
+    return stage
+
+
 def a_new_match(state, a):
     fmt = a.get("format")
     match = None
@@ -311,18 +363,21 @@ def a_new_match(state, a):
         fmt = _int(fmt, "Format")
         if fmt not in FORMATS:
             raise GameError("Format must be best of 1 or best of 3.")
-        match = {"format": fmt, "game": 1, "results": []}
+        match = {"format": fmt, "stage": _stage(a, "swiss"), "untimed": bool(a.get("untimed")),
+                 "game": 1, "results": []}
     _replace(state, new_game(_names(state), match))
 
 
 def a_rematch(state, a):
-    """A new match after a finished one: same format, same names, same player links."""
+    """A new match after a finished one: same format and stage, same names, same player links."""
     m = state["match"]
     if not (match_over(state) or m.get("final")):
         raise GameError("The match isn't over yet.")
-    _replace(state, new_game(_names(state), {"format": m["format"], "game": 1, "results": [],
+    _replace(state, new_game(_names(state), {"format": m["format"], "stage": m.get("stage", "swiss"),
+                                             "untimed": bool(m.get("untimed")), "game": 1, "results": [],
                                              "linkId": m.get("linkId") or m["id"]}))
-    _log(state, "Rematch (best of %d) - roll off to choose who goes first." % state["match"]["format"])
+    _log(state, "Rematch (%s) - %s." % (format_label(state), "the higher seed chooses who goes first"
+                                if seed_chooses(state) else "roll off to choose who goes first"))
 
 
 def a_next_game(state, a):
@@ -331,10 +386,15 @@ def a_next_game(state, a):
         raise GameError("The current game isn't over yet.")
     if match_over(state):
         raise GameError("The match is decided - start a new match.")
+    tu = state.get("timeUp")
     _replace(state, new_game(_names(state), {
         "id": m["id"],   # same match: the match timer keeps running
         "linkId": m.get("linkId") or m["id"],
-        "format": m["format"], "game": m["game"] + 1, "results": m["results"] + [state["winner"] or 0]}))
+        "format": m["format"], "stage": m.get("stage", "swiss"), "untimed": bool(m.get("untimed")),
+        "game": m["game"] + 1, "results": m["results"] + [state["winner"] or 0]}))
+    if tu:   # knockout decider after time was called
+        state["timeUp"] = {"turn": None, "lastTurn": None, "pending": True}
+        _log(state, "Time is up - this game starts in the round-end procedure.")
 
 
 def a_set_format(state, a):
@@ -343,8 +403,11 @@ def a_set_format(state, a):
     fmt = _int(a.get("format"), "Format")
     if fmt not in FORMATS:
         raise GameError("Format must be best of 1 or best of 3.")
-    state["match"]["format"] = fmt
-    _log(state, "Match format: best of %d." % fmt)
+    m = state["match"]
+    m.update(format=fmt, stage=_stage(a, m.get("stage", "swiss")), untimed=bool(a.get("untimed", m.get("untimed"))))
+    if knockout(state):
+        state["rollOff"] = None   # no roll-off in knockout
+    _log(state, "Match format: %s." % format_label(state))
     _event(state, "format", [])
 
 
@@ -356,6 +419,8 @@ def a_roll_off(state, a):
         raise GameError("Choose best of 1 or best of 3 first.")
     if state["match"]["game"] > 1:
         raise GameError("No roll-off after game 1 - the loser of the last game chooses.")
+    if seed_chooses(state):
+        raise GameError("No roll-off in knockout - the higher seed chooses who goes first.")
     ro = state.get("rollOff")
     if ro and ro.get("winner"):
         raise GameError("%s already won the roll-off - undo to roll again." % _name(state, ro["winner"]))
@@ -374,11 +439,13 @@ def a_choose_first(state, a):
     if not state["match"]["format"]:
         raise GameError("Choose best of 1 or best of 3 first.")
     who = chooser(state)
-    if not who:
+    if not who and not seed_chooses(state):
         raise GameError("Roll off first - the winner chooses who goes first.")
     p = _player(a.get("player"))
     state.update(first=p, active=p, chosenBy=who, turn=1)
-    _log(state, "%s chooses: %s goes first." % (_name(state, who), _name(state, p)))
+    _log(state, "%s: %s goes first." % ("%s chooses" % _name(state, who) if who else "Higher seed's choice", _name(state, p)))
+    if (state.get("timeUp") or {}).get("pending"):
+        _start_round_end(state)   # turn 1 is "turn 0" of the procedure
     _event(state, "first", [])
 
 
@@ -463,6 +530,7 @@ def a_to_fixer(state, a):
     d.update(zone="fixer", controller=d["owner"], value=None, order=0)
     _log(state, "d%d returns to %s's fixer area" % (d["sides"], _name(state, d["owner"])))
     _event(state, "fixer", [d["id"]])
+    _check_win(state)   # knockout after time: the rival may have more Gigs now
 
 
 def must_roll(state):
@@ -473,19 +541,26 @@ def must_roll(state):
 def a_end_turn(state, a):
     if must_roll(state):
         raise GameError("%s must roll in a Gig before ending the turn." % _name(state, state["active"]))
-    # Match-end procedure: at the end of the 3rd extra turn, 7+ Gigs wins, otherwise the game is a draw.
+    # Match-end procedure: at the end of the 3rd extra turn, 7+ Gigs wins. Otherwise the game is a draw in Swiss;
+    # in knockout, play goes on until one player has more Gigs (checked now and after every action from here on).
     tu = state.get("timeUp")
-    if tu and tu.get("lastTurn") and state["turn"] >= tu["lastTurn"]:
+    if tu and tu.get("lastTurn") and state["turn"] >= tu["lastTurn"] and not tu.get("sudden"):
         leader = next((p for p in (1, 2) if len(gigs(state, p)) >= WIN_GIGS), None)
         if leader:
             state["winner"] = leader
             _log(state, "%s WINS game %d at the end of the last turn with %d Gigs! (%d-%d)" % (
                 _name(state, leader), state["match"]["game"], len(gigs(state, leader)), score(state, 1), score(state, 2)))
+        elif knockout(state):
+            tu["sudden"] = True
+            _log(state, "Nobody has 7 Gigs after the last turn - from now on, having MORE Gigs wins.")
+            _check_win(state)
         else:
             state["draw"] = True
             _log(state, "Game %d is a DRAW - nobody has 7 Gigs after the last turn." % state["match"]["game"])
-        _end_game(state)
-        return
+        if leader or state["draw"]:
+            _end_game(state)
+        if game_over(state):
+            return
     # Overtime begins after two consecutive turns that began with both fixer areas empty (1.11.1).
     state["emptyStreak"] = state["emptyStreak"] + 1 if state["turnStartedEmpty"] else 0
     if not state["overtime"] and state["emptyStreak"] >= 2:
@@ -521,8 +596,11 @@ def a_clear_winner(state, a):
     state["winner"] = None
     state["draw"] = False
     tu = state.get("timeUp")
-    state["match"]["final"] = bool(tu and tu.get("turn") is None)  # time ran out between games: still over
+    between = bool(tu and tu.get("turn") is None)   # time ran out between games
+    state["match"]["final"] = between and not knockout(state)   # Swiss: the match is still over
     _log(state, "Result cleared - the game continues.")
+    if between and knockout(state) and state.get("first") is not None:
+        _start_round_end(state)   # the reopened game has no time left either
     _event(state, "clearWinner", [])
 
 

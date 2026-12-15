@@ -50,7 +50,7 @@ Click **More info → Run anyway**.
 
 ## Pages
 
-- `/control`: the control panel, laid out for a phone. A new match starts with choosing **Best of 1** or **Best of 3**. In a Best of 3, **Next game** appears after each game, and from game 2 on the loser of the previous game chooses who goes first, with no roll-off. The overlay shows the format, game number, score and win pips. Game 1 starts with a **d20 roll-off**: each player rolls a d20, and ties roll again. The higher roll chooses who goes first. The overlay shows both d20s rolling, then announces the choice. Nothing can be rolled in until a choice is made. Tap a fixer die to roll it in. It rolls straight away, and **Undo** takes back a wrong tap. Tap a Gig to change its value, steal it, swap it, or send it back to the fixer area. **End turn** and **Undo** are in the top bar. Names, overtime and New game are in the ⋯ menu.
+- `/control`: the control panel, laid out for a phone. A new match starts with choosing the stage and format: **Swiss** or **Knockout**, each as **Best of 1** or **Best of 3**, and optionally **Untimed**. In a Best of 3, **Next game** appears after each game, and from game 2 on the loser of the previous game chooses who goes first, with no roll-off. The overlay shows the format, game number, score and win pips. In knockout, the higher seed chooses who goes first in game 1, and the host enters that choice. In Swiss, game 1 starts with a **d20 roll-off**: each player rolls a d20, and ties roll again. The higher roll chooses who goes first. The overlay shows both d20s rolling, then announces the choice. Nothing can be rolled in until a choice is made. Tap a fixer die to roll it in. It rolls straight away, and **Undo** takes back a wrong tap. Tap a Gig to change its value, steal it, swap it, or send it back to the fixer area. **End turn** and **Undo** are in the top bar. Names, overtime and New game are in the ⋯ menu.
 - `/overlay`: OBS browser source. The background is transparent. Suggested size: 1920×300.
   - `?player=1` or `?player=2` shows one panel only. Use two browser sources to place each player freely.
   - `&align=right` mirrors a single panel.
@@ -83,10 +83,19 @@ The browser remembers one key per site: if you're the host and want to try a pla
 
 ## Match timer
 
-- **Best of 1: 30 minutes. Best of 3: 50 minutes for the whole match.** The clock starts when game 1 begins and keeps running between games.
+The times and the round-end procedure follow the official [Tournament Rules](https://cyberpunktcg.com/tournament-rules), section 3.4.5 (as of 3 December 2026).
+
+| Stage | Best of 1 | Best of 3 (whole match) |
+|---|---|---|
+| Swiss | 30 min | 50 min |
+| Knockout (single elimination) | 55 min | 75 min |
+
+- **Untimed:** tick this when choosing the format, e.g. for finals at regionals. There is no match clock and no round-end procedure, so games are played to a normal win. The sideboard timer still runs. Rematch keeps the setting.
+- The clock starts when game 1 begins and keeps running between games.
 - The clock is shown in the control panel, with **Pause/Resume**, and in the overlay's centre column. `/overlay?show=timer` shows only the clock.
-- **Match-end procedure:** when time runs out, the current turn is finished, then 3 more turns are played. At the end of the last turn, a player with 7+ Gigs wins the game. Otherwise the game is a draw. The normal win at the start of a turn and overtime still apply during these turns.
-- Once time is up, there are no further games, and the match is decided on standing. For example, 1–0 followed by a draw means the player on 1 wins the match. An equal standing is a match draw. If time runs out between games, the match ends on the current standing.
+- **Match-end procedure:** when time runs out, the current turn is finished, then 3 more turns are played. At the end of the last turn, a player with 7+ Gigs wins the game. Otherwise a Swiss game is a draw. The normal win at the start of a turn and overtime still apply during these turns.
+- **Knockout has no draws:** if nobody has 7+ Gigs at the end of the last turn, play goes on until one player has more Gigs than the other. The tracker checks this right at the end of that turn and after every action from then on. If time is up and the match stands 1–1, the deciding game is still played: its first turn counts as the current turn, followed by the 3 extra turns. The rules don't cover that case, so a judge may decide differently.
+- In Swiss, once time is up, there are no further games, and the match is decided on standing. For example, 1–0 followed by a draw means the player on 1 wins the match. An equal standing is a match draw. If time runs out between games, the match ends on the current standing.
 - Undo never turns the clock back.
 - **Sideboard timer (3 minutes, information only).** In a Best of 1 it runs before the match, from choosing the format until the first player is chosen. In a Best of 3 it runs after each game until **Next game**. It's shown in the control panel, with a **Stop** button, and as a yellow badge in the overlay. The match clock keeps running while players sideboard.
 
